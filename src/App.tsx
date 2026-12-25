@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CeilingType, Contact, Cornice, Draft, FabricType, Fixture, Lead, LightTool, Room } from './types';
+import type { CeilingType, Contact, Cornice, Draft, FabricType, Fixture, Lead, LightTool } from './types';
 import { STEP_LABELS } from './labels';
 import { CONFIG } from './config';
 import {
@@ -15,7 +15,15 @@ import {
   uid,
   type Pt,
 } from './geometry';
-import { clearLead, defaultDraft, loadDraft, loadLead, saveDraft, saveLead } from './storage';
+import type { Room } from './types';
+import {
+  clearLead,
+  defaultDraft,
+  loadDraft,
+  loadLead,
+  saveDraft,
+  saveLead,
+} from './storage';
 import { buildLeadImage, buildMessage, type LeadData } from './share';
 import { RoomStep } from './components/RoomStep';
 import { CeilingStep } from './components/CeilingStep';
@@ -71,21 +79,33 @@ export default function App() {
   const changeRoom = (room: Room) => {
     historyRef.current = [];
     setHistoryLen(0);
-    setDraft((d) => {
-      const normalized = normalizeRoom(room);
-      const shapeChanged = normalized.shape !== d.room.shape;
-      return {
-        ...d,
-        room: normalized,
-        fixtures: sanitizeFixtures(normalized, d.fixtures),
-        cornices: shapeChanged ? [] : sanitizeCornices(normalized, d.cornices),
-        snapshot: null,
-      };
-    });
+    const normalized = normalizeRoom(room);
+    const shapeChanged = normalized.shape !== draft.room.shape;
+    const fixtures = sanitizeFixtures(normalized, draft.ceiling, draft.fixtures);
+    const cornices = shapeChanged ? [] : sanitizeCornices(normalized, draft.cornices);
+    if (fixtures.length < draft.fixtures.length || cornices.length < draft.cornices.length) {
+      showToast('Часть света убрана: в новый размер она не помещается.');
+    }
+    setDraft((d) => ({
+      ...d,
+      room: normalized,
+      fixtures: sanitizeFixtures(normalized, d.ceiling, d.fixtures),
+      cornices,
+      snapshot: null,
+    }));
   };
 
   const changeCeiling = (ceiling: CeilingType) => {
-    setDraft((d) => ({ ...d, ceiling, snapshot: null }));
+    setDraft((d) => {
+      const fixtures = sanitizeFixtures(d.room, ceiling, d.fixtures);
+      if (fixtures.length < d.fixtures.length) {
+        showToast('Часть светильников убрана: они мешали линии потолка.');
+      }
+      return { ...d, ceiling, fixtures, snapshot: null };
+    });
+    // Старые шаги отмены могут вернуть светильники, которые уже не подходят потолку.
+    historyRef.current = [];
+    setHistoryLen(0);
   };
 
   const changeFabric = (fabric: FabricType) => {
@@ -119,7 +139,7 @@ export default function App() {
     }
 
     const snapped = { x: snap(raw.x), y: snap(raw.y) };
-    const error = checkFixturePlacement(room, draft.fixtures, lightTool, snapped);
+    const error = checkFixturePlacement(room, draft.ceiling, draft.fixtures, lightTool, snapped);
     if (error) {
       showToast(error);
       return;
