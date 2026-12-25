@@ -4,8 +4,9 @@ import {
   corniceSegment,
   formatDims,
   formatMeters,
-  getInnerPolygon,
+  getLightLinePolygon,
   getNicheRect,
+  getTwoLevelPolygon,
   getPolygon,
   type Pt,
 } from './geometry';
@@ -51,6 +52,31 @@ const FABRIC_FILL: Record<FabricType, string> = {
 
 function font(ctx: CanvasRenderingContext2D, weight: number, size: number) {
   ctx.font = `${weight} ${size}px ${FONT}`;
+}
+
+/** Рисует строку в одну линию: уменьшает шрифт, а если не хватает места — ставит многоточие. */
+function drawFitText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  weight: number,
+  size: number,
+  minSize: number,
+) {
+  let s = size;
+  font(ctx, weight, s);
+  while (s > minSize && ctx.measureText(text).width > maxWidth) {
+    s -= 1;
+    font(ctx, weight, s);
+  }
+  let out = text;
+  if (ctx.measureText(out).width > maxWidth) {
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1);
+    out = `${out.trimEnd()}…`;
+  }
+  ctx.fillText(out, x, y);
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -104,7 +130,7 @@ function drawPlanCard(
   ctx.clip();
 
   if (ceiling === 'two-level') {
-    const inner = getInnerPolygon(room, 0.5);
+    const inner = getTwoLevelPolygon(room);
     pathPoly(inner);
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
     ctx.fill();
@@ -131,7 +157,7 @@ function drawPlanCard(
     ctx.setLineDash([]);
   }
   if (ceiling === 'light-line') {
-    const inner = getInnerPolygon(room, 0.4);
+    const inner = getLightLinePolygon(room);
     pathPoly(inner);
     ctx.strokeStyle = 'rgba(244,184,83,0.3)';
     ctx.lineWidth = Math.max(5, 0.18 * scale);
@@ -442,12 +468,10 @@ export async function buildLeadImage(data: LeadData, snapshot: string | null, cr
     font(ctx, 700, 21);
     ctx.fillStyle = MUTED;
     ctx.fillText('КЛИЕНТ', sx, cy - 34);
-    font(ctx, 800, 40);
     ctx.fillStyle = INK;
-    ctx.fillText(data.name || '—', sx, cy + 14);
-    font(ctx, 700, 33);
+    drawFitText(ctx, data.name || '—', sx, cy + 14, W - 56 - sx, 800, 40, 24);
     ctx.fillStyle = ACCENT;
-    ctx.fillText(`${data.phone} · ${CONTACT_LABELS[data.method]}`, sx, cy + 62);
+    drawFitText(ctx, `${data.phone} · ${CONTACT_LABELS[data.method]}`, sx, cy + 62, W - 56 - sx, 700, 33, 20);
 
     // Подвал
     ctx.fillStyle = MUTED;
