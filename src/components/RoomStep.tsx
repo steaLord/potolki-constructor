@@ -175,14 +175,14 @@ export function RoomStep({ draft, onRoom, onNext }: RoomStepProps) {
             <DimStepper
               label="Длина"
               value={room.length}
-              min={LIMITS.minSide}
+              min={isL ? LIMITS.minCut + 1 : LIMITS.minSide}
               max={LIMITS.maxSide}
               onChange={(v) => onRoom({ ...room, length: v })}
             />
             <DimStepper
               label="Ширина"
               value={room.width}
-              min={LIMITS.minSide}
+              min={isL ? LIMITS.minCut + 1 : LIMITS.minSide}
               max={LIMITS.maxSide}
               onChange={(v) => onRoom({ ...room, width: v })}
             />
