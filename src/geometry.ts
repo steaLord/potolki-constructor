@@ -70,12 +70,14 @@ export function getInnerPolygon(room: Room, d: number): Pt[] {
   }
   const cx = Math.min(room.cutLength, W - 1);
   const cy = Math.min(room.cutWidth, H - 1);
-  // Ширина и высота оставшихся «полок» Г-образной комнаты (не меньше 1 м).
+  // Вырез — правый верхний угол плана. Внутренний контур повторяет Г-форму:
+  // слева идёт по левой полке (ширина W - cx), снизу — по нижней (высота cy).
   const armW = W - cx;
-  const armH = H - cy;
-  const dd = Math.min(d, W * 0.22, H * 0.22, armW / 2 - 0.12, armH / 2 - 0.12);
+  const armH = cy;
+  const dd = Math.min(d, W * 0.22, H * 0.22, armW / 2 - 0.06, armH / 2 - 0.06);
   const vx = W - cx - dd;
-  const hy = H - cy - dd;
+  // Внутренняя стена выреза (y = H - cy) смещается внутрь комнаты, то есть вниз, на dd.
+  const hy = H - cy + dd;
   return [
     { x: dd, y: dd },
     { x: vx, y: dd },
@@ -99,7 +101,9 @@ export function getLightLinePolygon(room: Room): Pt[] {
 /** Прямоугольник ниши внутри комнаты. */
 export function getNicheRect(room: Room) {
   const { length: W, width: H } = room;
-  const safeW = room.shape === 'l' ? Math.max(1.4, W - Math.min(room.cutLength, W - 1)) : W;
+  // У Г-образной комнаты ниша живёт в левой полке: её ширина — W - cutLength.
+  // Не подставляем сюда минимум 1,4 м: иначе на узкой полке ниша залезает в вырез.
+  const safeW = room.shape === 'l' ? W - Math.min(room.cutLength, W - 1) : W;
   const d = Math.min(0.55, safeW * 0.2, H * 0.2);
   const x1 = room.shape === 'l' ? safeW - d : W - d;
   return { x0: d, y0: d, x1, y1: H - d };
