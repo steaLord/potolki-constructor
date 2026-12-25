@@ -1,299 +1,62 @@
-import { Component, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Component, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import type { CeilingType, Cornice, FabricType, Fixture, Room } from '../types';
+import { corniceSegment, distToBoundary, getLightLinePolygon, getNicheRect, getTwoLevelPolygon, getPolygon, pointInPolygon, type Pt } from '../geometry';
 import {
-  corniceSegment,
-  getLightLinePolygon,
-  getNicheRect,
-  getTwoLevelPolygon,
-  getPolygon,
-  pointInPolygon,
-  type Pt,
-} from '../geometry';
+  BASE_Y,
+  FABRIC_MATS,
+  FLOOR_MAT,
+  LOWER_Y,
+  NICHE_WALL_MAT,
+  NICHE_Y,
+  SKIRT_MAT,
+  RECESS_MAT,
+  TARGET_Y,
+  UPPER_Y,
+  VIEW_DIR,
+  getFloorTexture,
+  getGlowTexture,
+  interiorCamera,
+  makeEnvScene,
+  ribbonSamples,
+  roomFov,
+  topDistance,
+} from './scene3dKit';
+import { Baseboards, Chandelier3D, GlowRibbon, PlanarPolygon, Skirt, Slab, Spot3D, Walls } from './Scene3DParts';
 
-export interface Scene3DProps {
-  room: Room;
-  ceiling: CeilingType;
-  fabric: FabricType;
-  fixtures: Fixture[];
-  cornices: Cornice[];
-  captureRef: RefObject<(() => string | null) | null>;
-  autoRotate: boolean;
-  onUserInteract: () => void;
-}
+import type { Scene3DProps } from './scene3dKit';
 
-const BASE_Y = 2.68;
-const LOWER_Y = 2.6;
-const UPPER_Y = 2.84;
-const NICHE_Y = 2.86;
-const TARGET_Y = 2.05;
+export type { SceneView, SceneQuality, Scene3DProps } from './scene3dKit';
 
-interface MatProps {
-  color: string;
-  roughness: number;
-  metalness?: number;
-  clearcoat?: number;
-  clearcoatRoughness?: number;
-  envMapIntensity?: number;
-}
-
-const FABRIC_MATS: Record<FabricType, MatProps> = {
-  matte: { color: '#ECE6DA', roughness: 0.95, metalness: 0, clearcoat: 0, envMapIntensity: 0.45 },
-  glossy: { color: '#DDE8EC', roughness: 0.07, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.5 },
-  satin: { color: '#EADFCB', roughness: 0.4, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 1.0 },
-};
-
-const RECESS_MAT: MatProps = { color: '#F7EEDB', roughness: 0.85, metalness: 0, clearcoat: 0, envMapIntensity: 0.5 };
-const WALL_MAT: MatProps = { color: '#DFD5C5', roughness: 0.92, metalness: 0, envMapIntensity: 0.35 };
-const FLOOR_MAT: MatProps = { color: '#B7A084', roughness: 0.8, metalness: 0, envMapIntensity: 0.4 };
-const SKIRT_MAT = '#C7BDAE';
-const NICHE_WALL_MAT = '#F1DFBF';
-
-/** Направление камеры по умолчанию: сверху под углом, чтобы полотно было видно целиком. */
-const VIEW_DIR = { x: 0.425, y: 0.697, z: 0.578 };
-
-/** Вертикальный бортик по контуру (для уровня или ниши). */
-function Skirt({ pts, y0, y1, W, H, color }: { pts: Pt[]; y0: number; y1: number; W: number; H: number; color: string }) {
-  const geo = useMemo(() => {
-    const pos: number[] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      const a0: [number, number, number] = [a.x - W / 2, y0, a.y - H / 2];
-      const b0: [number, number, number] = [b.x - W / 2, y0, b.y - H / 2];
-      const a1: [number, number, number] = [a.x - W / 2, y1, a.y - H / 2];
-      const b1: [number, number, number] = [b.x - W / 2, y1, b.y - H / 2];
-      pos.push(...a0, ...b0, ...b1, ...a0, ...b1, ...a1);
+function PerfProbe({ active, onSlow }: { active: boolean; onSlow?: () => void }) {
+  const acc = useRef({ t: 0, n: 0, done: false });
+  useEffect(() => {
+    acc.current = { t: 0, n: 0, done: false };
+  }, [active]);
+  useFrame((_, dt) => {
+    if (!active || acc.current.done) return;
+    if (dt > 0.2) return;
+    acc.current.t += dt;
+    acc.current.n += 1;
+    if (acc.current.t >= 2.4) {
+      acc.current.done = true;
+      if (acc.current.n / acc.current.t < 19) onSlow?.();
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    return g;
-  }, [pts, y0, y1, W, H]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  return (
-    <mesh geometry={geo}>
-      <meshStandardMaterial color={color} roughness={0.65} side={THREE.DoubleSide} />
-    </mesh>
-  );
+  });
+  return null;
 }
 
-function PlanarPolygon({
-  pts,
-  holes,
-  y,
-  W,
-  H,
-  mat,
-}: {
-  pts: Pt[];
-  holes?: Pt[][];
-  y: number;
-  W: number;
-  H: number;
-  mat: MatProps;
-}) {
-  const geo = useMemo(() => {
-    const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.y)));
-    if (holes) {
-      for (const hole of holes) {
-        shape.holes.push(new THREE.Path(hole.map((p) => new THREE.Vector2(p.x, -p.y))));
-      }
-    }
-    return new THREE.ShapeGeometry(shape);
-  }, [pts, holes]);
-
-  useEffect(() => () => geo.dispose(), [geo]);
-
-  return (
-    <mesh position={[-W / 2, y, -H / 2]} rotation={[-Math.PI / 2, 0, 0]} geometry={geo}>
-      <meshPhysicalMaterial {...mat} side={THREE.DoubleSide} />
-    </mesh>
-  );
-}
-
-function ribbonGeometry(pts: Pt[], width: number, W: number, H: number, y: number, closed: boolean) {
-  const pos: number[] = [];
-  const n = pts.length;
-  const edges = closed ? n : n - 1;
-  for (let i = 0; i < edges; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * (width / 2);
-    const ny = (dx / len) * (width / 2);
-    const ex = (dx / len) * (width / 2);
-    const ey = (dy / len) * (width / 2);
-    const raw = [
-      { x: a.x - ex + nx, y: a.y - ey + ny },
-      { x: a.x - ex - nx, y: a.y - ey - ny },
-      { x: b.x + ex + nx, y: b.y + ey + ny },
-      { x: a.x - ex - nx, y: a.y - ey - ny },
-      { x: b.x + ex - nx, y: b.y + ey - ny },
-      { x: b.x + ex + nx, y: b.y + ey + ny },
-    ];
-    for (const p of raw) pos.push(p.x - W / 2, y, p.y - H / 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return g;
-}
-
-function GlowRibbon({
-  pts,
-  width,
-  y,
-  W,
-  H,
-  color = '#FFE7BC',
-  opacity = 1,
-  halo = false,
-  closed = true,
-}: {
-  pts: Pt[];
-  width: number;
-  y: number;
-  W: number;
-  H: number;
-  color?: string;
-  opacity?: number;
-  halo?: boolean;
-  closed?: boolean;
-}) {
-  const geo = useMemo(() => ribbonGeometry(pts, width, W, H, y, closed), [pts, width, W, H, y, closed]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  return (
-    <mesh geometry={geo} renderOrder={halo ? 1 : 2}>
-      <meshBasicMaterial
-        color={color}
-        transparent={halo}
-        opacity={opacity}
-        blending={halo ? THREE.AdditiveBlending : THREE.NormalBlending}
-        depthWrite={!halo}
-        side={THREE.DoubleSide}
-        toneMapped={false}
-      />
-    </mesh>
-  );
-}
-
-function Walls({ room, height }: { room: Room; height: number }) {
-  const W = room.length;
-  const H = room.width;
-  const wallData = useMemo(() => {
-    const poly = getPolygon(room);
-    return poly.map((a, i) => {
-      const b = poly[(i + 1) % poly.length];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy) || 1;
-      let nx = -dy / len;
-      let ny = dx / len;
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      if (pointInPolygon({ x: mid.x + nx * 0.08, y: mid.y + ny * 0.08 }, poly)) {
-        nx = -nx;
-        ny = -ny;
-      }
-      const cx = mid.x + nx * 0.055;
-      const cy = mid.y + ny * 0.055;
-      return { cx, cy, len, angle: -Math.atan2(dy, dx) };
-    });
-  }, [room]);
-
-  return (
-    <group>
-      {wallData.map((w, i) => (
-        <mesh key={i} position={[w.cx - W / 2, height / 2, w.cy - H / 2]} rotation={[0, w.angle, 0]}>
-          <boxGeometry args={[w.len + 0.11, height, 0.11]} />
-          <meshPhysicalMaterial {...WALL_MAT} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
-function Spot3D({ x, y, surfaceY, W, H, withLight }: { x: number; y: number; surfaceY: number; W: number; H: number; withLight: boolean }) {
-  return (
-    <group position={[x - W / 2, surfaceY, y - H / 2]}>
-      <mesh position={[0, 0.018, 0]}>
-        <cylinderGeometry args={[0.075, 0.085, 0.036, 28]} />
-        <meshStandardMaterial color="#F4F0E8" metalness={0.15} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, 0.039, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.056, 28]} />
-        <meshBasicMaterial color="#FFD07A" toneMapped={false} />
-      </mesh>
-      <mesh position={[0, -0.03, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.05, 24]} />
-        <meshBasicMaterial color="#FFEDC6" toneMapped={false} />
-      </mesh>
-      {withLight && <pointLight position={[0, -0.28, 0]} color="#FFDFAE" intensity={2.4} distance={3.4} decay={2} />}
-    </group>
-  );
-}
-
-function Chandelier3D({ x, y, surfaceY, W, H }: { x: number; y: number; surfaceY: number; W: number; H: number }) {
-  const bulbs = useMemo(
-    () =>
-      Array.from({ length: 6 }, (_, i) => {
-        const a = (i * Math.PI) / 3;
-        return { x: Math.cos(a) * 0.26, z: Math.sin(a) * 0.26 };
-      }),
-    [],
-  );
-  return (
-    <group position={[x - W / 2, surfaceY, y - H / 2]}>
-      {/* Вид сверху: потолочная розетка и светящееся кольцо */}
-      <mesh position={[0, 0.02, 0]}>
-        <cylinderGeometry args={[0.16, 0.19, 0.04, 36]} />
-        <meshStandardMaterial color="#E9DCC2" metalness={0.55} roughness={0.3} />
-      </mesh>
-      <mesh position={[0, 0.048, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.26, 0.022, 10, 48]} />
-        <meshBasicMaterial color="#FFD07A" toneMapped={false} />
-      </mesh>
-      <mesh position={[0, 0.045, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.085, 24]} />
-        <meshBasicMaterial color="#FFDF9E" toneMapped={false} />
-      </mesh>
-
-      {/* Подвесная люстра (видна, если смотреть снизу) */}
-      <mesh position={[0, -0.1, 0]}>
-        <cylinderGeometry args={[0.018, 0.018, 0.2, 12]} />
-        <meshStandardMaterial color="#C9B48C" metalness={0.7} roughness={0.3} />
-      </mesh>
-      <mesh position={[0, -0.22, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.26, 0.018, 10, 48]} />
-        <meshBasicMaterial color="#FFE3AE" toneMapped={false} />
-      </mesh>
-      {bulbs.map((b, i) => (
-        <mesh key={i} position={[b.x, -0.245, b.z]}>
-          <sphereGeometry args={[0.042, 16, 12]} />
-          <meshBasicMaterial color="#FFEFCE" toneMapped={false} />
-        </mesh>
-      ))}
-      <pointLight position={[0, -0.38, 0]} color="#FFDFAE" intensity={10} distance={7} decay={2} />
-    </group>
-  );
-}
-
-function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, autoRotate, onUserInteract }: Scene3DProps) {
+function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, autoRotate, onUserInteract, view, quality, onSlow }: Scene3DProps) {
   const { gl, scene, camera, size } = useThree();
   const controls = useRef<OrbitControlsImpl | null>(null);
+  const low = quality === 'low';
 
   const W = room.length;
   const H = room.width;
   const span = Math.max(W, H);
   const aspect = size.width / Math.max(1, size.height);
-  /** Дистанция камеры: на узком экране отодвигаем её, чтобы комната помещалась целиком. */
-  const camDist = (a: number) => span * Math.min(3.1, Math.max(1.75, 1.95 / Math.max(0.45, a)));
-  const fittedRef = useRef('');
 
   const poly = useMemo(() => getPolygon(room), [room]);
   const innerTwo = useMemo(() => getTwoLevelPolygon(room), [room]);
@@ -310,78 +73,175 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   );
 
   const baseY = ceiling === 'two-level' ? LOWER_Y : BASE_Y;
-  const wallH = ceiling === 'two-level' ? LOWER_Y - 0.02 : BASE_Y - 0.02;
+  const topY = ceiling === 'two-level' ? UPPER_Y : BASE_Y;
+  const wallH = ceiling === 'two-level' ? LOWER_Y : BASE_Y;
   const fabricMat = FABRIC_MATS[fabric];
+  const roomCam = useMemo(() => interiorCamera(room, ceiling), [room, ceiling]);
+  const glowTex = useMemo(() => getGlowTexture(), []);
+  const floorTex = useMemo(() => getFloorTexture(), []);
+  const shadow = !low && view === 'room';
+
+  // Фон: мягкий светлый градиент
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const c = document.createElement('canvas');
+    c.width = 8;
+    c.height = 256;
+    const g = c.getContext('2d');
+    if (!g) return;
+    const gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, '#F1EBE1');
+    gr.addColorStop(0.55, '#E8E6E0');
+    gr.addColorStop(1, '#CDD7D9');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 8, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    scene.background = tex;
+    return () => {
+      scene.background = null;
+      tex.dispose();
+    };
+  }, [scene]);
 
   // Окружение для бликов на глянце и сатине
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const env = makeEnvScene();
+    const envTex = pmrem.fromScene(env, low ? 0.06 : 0.03).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = low ? 0.85 : 1.0;
     return () => {
       scene.environment = null;
       envTex.dispose();
       pmrem.dispose();
+      env.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else if (mat) mat.dispose();
+      });
     };
-  }, [gl, scene]);
+  }, [gl, scene, low]);
 
-  // Начальный ракурс (один раз для каждого размера комнаты)
+  // Начальный ракурс для выбранного вида и комнаты
+  const initKeyRef = useRef('');
   useEffect(() => {
-    const key = `${W}x${H}`;
-    if (fittedRef.current === key) return;
-    fittedRef.current = key;
-    const d = camDist(aspect);
-    camera.position.set(VIEW_DIR.x * d, TARGET_Y + VIEW_DIR.y * d, VIEW_DIR.z * d);
-    camera.lookAt(0, TARGET_Y, 0);
-    if (controls.current) {
-      controls.current.target.set(0, TARGET_Y, 0);
-      controls.current.update();
+    const ctrl = controls.current;
+    const cam = camera as THREE.PerspectiveCamera;
+    cam.fov = view === 'room' ? roomFov(aspect) : 40;
+    cam.updateProjectionMatrix();
+    const key = `${view}:${W}x${H}:${room.shape}:${room.cutLength}:${room.cutWidth}:${ceiling === 'two-level' ? 1 : 0}`;
+    if (initKeyRef.current !== key) {
+      initKeyRef.current = key;
+      if (view === 'room') {
+        cam.position.set(...roomCam.pos);
+        ctrl?.target.set(...roomCam.target);
+      } else {
+        const d = topDistance(span, aspect);
+        cam.position.set(VIEW_DIR.x * d, TARGET_Y + VIEW_DIR.y * d, VIEW_DIR.z * d);
+        ctrl?.target.set(0, TARGET_Y, 0);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera, W, H, aspect]);
+    ctrl?.update();
+  }, [view, W, H, aspect, camera, span, ceiling, room.shape, room.cutLength, room.cutWidth, roomCam]);
 
-  // Функция снимка для заявки
+  // В виде из комнаты камера не выходит за стены и не проваливается под пол
+  useEffect(() => {
+    const ctrl = controls.current;
+    if (!ctrl || view !== 'room') return;
+    let busy = false;
+    const clampCam = () => {
+      if (busy) return;
+      const cam = camera;
+      const t = ctrl.target;
+      let changed = false;
+      const maxY = topY - 0.2;
+      if (cam.position.y > maxY) {
+        cam.position.y = maxY;
+        changed = true;
+      }
+      if (cam.position.y < 0.35) {
+        cam.position.y = 0.35;
+        changed = true;
+      }
+      const margin = 0.16;
+      const p = { x: cam.position.x + W / 2, y: cam.position.z + H / 2 };
+      if (!pointInPolygon(p, poly) || distToBoundary(p, poly) < margin) {
+        const tp = { x: t.x + W / 2, y: t.z + H / 2 };
+        if (pointInPolygon(tp, poly)) {
+          let lo = 0;
+          let hi = 1;
+          for (let i = 0; i < 16; i++) {
+            const m = (lo + hi) / 2;
+            const q = { x: tp.x + (p.x - tp.x) * m, y: tp.y + (p.y - tp.y) * m };
+            if (pointInPolygon(q, poly) && distToBoundary(q, poly) >= margin) lo = m;
+            else hi = m;
+          }
+          cam.position.x = tp.x + (p.x - tp.x) * lo - W / 2;
+          cam.position.z = tp.y + (p.y - tp.y) * lo - H / 2;
+          changed = true;
+        }
+      }
+      if (changed) {
+        busy = true;
+        ctrl.update();
+        busy = false;
+      }
+    };
+    ctrl.addEventListener('change', clampCam);
+    return () => ctrl.removeEventListener('change', clampCam);
+  }, [view, camera, W, H, poly, topY]);
+
+  // Снимок для заявки: всегда основной ракурс из комнаты
   useEffect(() => {
     captureRef.current = () => {
       const ctrl = controls.current;
-      const prevPos = camera.position.clone();
-      const prevQuat = camera.quaternion.clone();
+      const cam = camera as THREE.PerspectiveCamera;
+      const prevPos = cam.position.clone();
+      const prevQuat = cam.quaternion.clone();
+      const prevFov = cam.fov;
+      const prevAspect = cam.aspect;
       const prevTarget = ctrl ? ctrl.target.clone() : new THREE.Vector3(0, TARGET_Y, 0);
-      const d = camDist(aspect);
-      camera.position.set(VIEW_DIR.x * d, TARGET_Y + VIEW_DIR.y * d, VIEW_DIR.z * d);
+      // Кадр для карточки заявки — горизонтальный, как рамка 984×580 в картинке заявки.
+      const cardAspect = 984 / 580;
+      cam.aspect = cardAspect;
+      cam.fov = roomFov(cardAspect);
+      cam.updateProjectionMatrix();
+      cam.position.set(...roomCam.pos);
       if (ctrl) {
         ctrl.enabled = false;
-        ctrl.target.set(0, TARGET_Y, 0);
+        ctrl.target.set(...roomCam.target);
         ctrl.update();
       } else {
-        camera.lookAt(0, TARGET_Y, 0);
+        cam.lookAt(new THREE.Vector3(...roomCam.target));
       }
-      camera.updateMatrixWorld();
-      gl.render(scene, camera);
-
+      cam.updateMatrixWorld();
+      gl.render(scene, cam);
       let url: string | null = null;
       try {
-        url = gl.domElement.toDataURL('image/jpeg', 0.86);
+        url = gl.domElement.toDataURL('image/jpeg', 0.9);
       } catch {
         url = null;
       }
-
-      camera.position.copy(prevPos);
-      camera.quaternion.copy(prevQuat);
+      cam.fov = prevFov;
+      cam.aspect = prevAspect;
+      cam.updateProjectionMatrix();
+      cam.position.copy(prevPos);
+      cam.quaternion.copy(prevQuat);
       if (ctrl) {
         ctrl.target.copy(prevTarget);
         ctrl.enabled = true;
         ctrl.update();
       }
-      gl.render(scene, camera);
+      gl.render(scene, cam);
       return url;
     };
     return () => {
       captureRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [captureRef, camera, gl, scene, span, aspect]);
+  }, [captureRef, camera, gl, scene, aspect, roomCam]);
 
   const fixtureSurfaceY = (pt: Pt) => {
     if (ceiling === 'two-level') return pointInPolygon(pt, innerTwo) ? UPPER_Y : LOWER_Y;
@@ -389,54 +249,99 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
     return BASE_Y;
   };
 
+  // Тёплые лампы подсветки вдоль ниши, световой линии или второго уровня
+  const coveCount = low ? 2 : 4;
+  const covePts = useMemo(() => {
+    if (ceiling === 'two-level') return ribbonSamples(innerTwo, coveCount);
+    if (ceiling === 'light-line') return ribbonSamples(innerLine, coveCount);
+    if (ceiling === 'niche') return ribbonSamples(nichePts, coveCount);
+    return [];
+  }, [ceiling, innerTwo, innerLine, nichePts, coveCount]);
+  const coveY = ceiling === 'two-level' ? LOWER_Y + 0.14 : ceiling === 'niche' ? baseY + 0.12 : baseY - 0.14;
+
+  const maxSpotLights = low ? 2 : 5;
+  const maxChandelierLights = low ? 1 : 2;
   let spotLightsUsed = 0;
+  let chandelierLightsUsed = 0;
 
   return (
     <>
-      <color attach="background" args={['#E1E9ED']} />
-      <ambientLight intensity={0.28} />
-      <hemisphereLight args={['#FFFFFF', '#D8C6AE', 0.45]} />
-      <directionalLight position={[span * 0.9, 9, span * 0.8]} intensity={1.05} color="#FFF6EA" />
-      <directionalLight position={[-span * 0.8, 5, -span * 0.6]} intensity={0.32} color="#EAF2FF" />
+      {/* Общий свет */}
+      <ambientLight intensity={view === 'room' ? 0.14 : 0.34} color="#FFF4E6" />
+      <hemisphereLight args={['#FFF6EA', '#B9A48A', view === 'room' ? 0.24 : 0.46]} />
+      {view === 'room' ? (
+        <>
+          {/* Мягкий «свет из окна»: даёт объём стенам и полу */}
+          <directionalLight
+            position={[span * 0.55, 1.9, span * 0.95]}
+            intensity={0.52}
+            color="#FFEFD9"
+          />
+          {!low && <directionalLight position={[-span * 0.8, 2.4, -span * 0.6]} intensity={0.2} color="#EAF2FF" />}
+          {!low && <pointLight position={[-W * 0.25, 1.95, -H * 0.25]} color="#FFE7CC" intensity={1.8} distance={span * 2.2} decay={2} />}
+        </>
+      ) : (
+        <>
+          <directionalLight position={[span * 0.9, 9, span * 0.8]} intensity={0.8} color="#FFF5E8" />
+          <directionalLight position={[span * 0.7, 2.6, span * 1.1]} intensity={0.5} color="#FFF3E4" />
+          <directionalLight position={[-span * 0.8, 5, -span * 0.6]} intensity={0.25} color="#EAF2FF" />
+        </>
+      )}
 
-      {/* Пол и стены */}
-      <PlanarPolygon pts={poly} y={0} W={W} H={H} mat={FLOOR_MAT} />
-      <Walls room={room} height={wallH} />
+      {/* Пол, плита, стены, плинтус */}
+      <Slab room={room} />
+      <PlanarPolygon pts={poly} y={0} W={W} H={H} mat={FLOOR_MAT} map={floorTex} receiveShadow />
+      <Walls room={room} height={wallH} receiveShadow />
+      <Baseboards room={room} receiveShadow />
 
       {/* Потолок */}
       <PlanarPolygon
         pts={poly}
-        holes={ceiling === 'niche' ? [nichePts] : undefined}
+        holes={ceiling === 'two-level' ? [innerTwo] : ceiling === 'niche' ? [nichePts] : undefined}
         y={baseY}
         W={W}
         H={H}
         mat={fabricMat}
+        receiveShadow
+        low={low}
       />
 
       {ceiling === 'two-level' && (
         <>
           <Skirt pts={innerTwo} y0={LOWER_Y} y1={UPPER_Y} W={W} H={H} color={SKIRT_MAT} />
-          <PlanarPolygon pts={innerTwo} y={UPPER_Y} W={W} H={H} mat={fabricMat} />
-          <GlowRibbon pts={innerTwo} width={0.26} y={LOWER_Y + 0.012} W={W} H={H} color="#FFC46B" opacity={0.5} halo />
-          <GlowRibbon pts={innerTwo} width={0.07} y={LOWER_Y + 0.016} W={W} H={H} color="#FFD88F" />
+          <PlanarPolygon pts={innerTwo} y={UPPER_Y} W={W} H={H} mat={fabricMat} receiveShadow low={low} />
+          <GlowRibbon pts={innerTwo} width={0.34} y={LOWER_Y + 0.012} W={W} H={H} color="#FFC46B" opacity={0.4} halo />
+          <GlowRibbon pts={innerTwo} width={0.09} y={LOWER_Y + 0.018} W={W} H={H} color="#FFE0A6" />
         </>
       )}
 
       {ceiling === 'light-line' && (
         <>
-          <GlowRibbon pts={innerLine} width={0.26} y={baseY + 0.006} W={W} H={H} color="#FFC46B" opacity={0.45} halo />
-          <GlowRibbon pts={innerLine} width={0.065} y={baseY + 0.009} W={W} H={H} color="#FFD88F" />
+          <GlowRibbon pts={innerLine} width={0.36} y={baseY - 0.007} W={W} H={H} color="#FFC46B" opacity={0.42} halo />
+          <GlowRibbon pts={innerLine} width={0.1} y={baseY - 0.009} W={W} H={H} color="#FFE0A6" />
         </>
       )}
 
       {ceiling === 'niche' && (
         <>
           <Skirt pts={nichePts} y0={baseY} y1={NICHE_Y} W={W} H={H} color={NICHE_WALL_MAT} />
-          <PlanarPolygon pts={nichePts} y={NICHE_Y} W={W} H={H} mat={RECESS_MAT} />
-          <GlowRibbon pts={nichePts} width={0.28} y={baseY + 0.01} W={W} H={H} color="#FFC46B" opacity={0.5} halo />
-          <GlowRibbon pts={nichePts} width={0.07} y={baseY + 0.014} W={W} H={H} color="#FFD88F" />
+          <PlanarPolygon pts={nichePts} y={NICHE_Y} W={W} H={H} mat={RECESS_MAT} receiveShadow low={low} />
+          <GlowRibbon pts={nichePts} width={0.34} y={baseY - 0.007} W={W} H={H} color="#FFC46B" opacity={0.42} halo />
+          <GlowRibbon pts={nichePts} width={0.09} y={baseY - 0.009} W={W} H={H} color="#FFE0A6" />
         </>
       )}
+
+      {/* Лампы подсветки: светятся и подсвечивают стены и полотно */}
+      {covePts.map((p, i) => (
+        <pointLight
+          key={i}
+          position={[p.x - W / 2, coveY, p.y - H / 2]}
+          color="#FFBE72"
+          intensity={ceiling === 'niche' ? 0.85 : 0.6}
+          distance={2.4}
+          decay={2}
+        />
+      ))}
 
       {/* Карнизы для штор */}
       {cornices.map((c) => {
@@ -444,8 +349,8 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
         if (!seg) return null;
         return (
           <group key={c.id}>
-            <GlowRibbon pts={seg} closed={false} width={0.18} y={baseY - 0.014} W={W} H={H} color="#FFC46B" opacity={0.42} halo />
-            <GlowRibbon pts={seg} closed={false} width={0.055} y={baseY - 0.01} W={W} H={H} color="#FFD88F" />
+            <GlowRibbon pts={seg} closed={false} width={0.22} y={baseY - 0.014} W={W} H={H} color="#FFC46B" opacity={0.4} halo />
+            <GlowRibbon pts={seg} closed={false} width={0.065} y={baseY - 0.01} W={W} H={H} color="#FFE0A6" />
           </group>
         );
       })}
@@ -454,29 +359,33 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
       {fixtures.map((f) => {
         const sy = fixtureSurfaceY(f);
         if (f.type === 'chandelier') {
-          return <Chandelier3D key={f.id} x={f.x} y={f.y} surfaceY={sy} W={W} H={H} />;
+          const withLight = chandelierLightsUsed < maxChandelierLights;
+          if (withLight) chandelierLightsUsed += 1;
+          return <Chandelier3D key={f.id} x={f.x} y={f.y} surfaceY={sy} W={W} H={H} glowTex={glowTex} castShadow={shadow} withLight={withLight} />;
         }
-        const withLight = spotLightsUsed < 10;
+        const withLight = spotLightsUsed < maxSpotLights;
         if (withLight) spotLightsUsed += 1;
-        return <Spot3D key={f.id} x={f.x} y={f.y} surfaceY={sy} W={W} H={H} withLight={withLight} />;
+        return <Spot3D key={f.id} x={f.x} y={f.y} surfaceY={sy} W={W} H={H} withLight={withLight} glowTex={glowTex} />;
       })}
 
       <OrbitControls
         ref={controls}
         makeDefault
-        target={[0, TARGET_Y, 0]}
         enablePan={false}
         enableDamping
         dampingFactor={0.08}
-        rotateSpeed={0.75}
-        autoRotate={autoRotate}
+        rotateSpeed={view === 'room' ? 0.55 : 0.75}
+        zoomSpeed={0.6}
+        autoRotate={autoRotate && view === 'top'}
         autoRotateSpeed={0.7}
-        minDistance={1.2}
-        maxDistance={Math.max(11, span * 3.8)}
-        minPolarAngle={0.14}
-        maxPolarAngle={1.42}
+        minDistance={view === 'room' ? 0.35 : 1.2}
+        maxDistance={view === 'room' ? Math.max(2.2, span * 1.9) : Math.max(11, span * 3.8)}
+        minPolarAngle={view === 'room' ? 0.7 : 0.14}
+        maxPolarAngle={view === 'room' ? 2.35 : 1.42}
         onStart={onUserInteract}
       />
+
+      <PerfProbe active={quality === 'high' && !low && !!onSlow} onSlow={onSlow} />
     </>
   );
 }
@@ -492,6 +401,7 @@ class SceneErrorBoundary extends Component<{ children: ReactNode; fallback: Reac
 }
 
 export function Scene3D(props: Scene3DProps) {
+  const low = props.quality === 'low';
   const fallback = (
     <div className="scene-fallback">
       <strong>3D-вид не открылся на этом устройстве.</strong>
@@ -502,12 +412,14 @@ export function Scene3D(props: Scene3DProps) {
   return (
     <SceneErrorBoundary fallback={fallback}>
       <Canvas
-        dpr={[1, 2]}
+        dpr={low ? [1, 1.25] : [1, 2]}
         gl={{ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
-        camera={{ fov: 40, near: 0.1, far: 80, position: [2.5, 4.6, 3.6] }}
+        camera={{ fov: 50, near: 0.05, far: 80, position: [3.2, 3.6, 4.6] }}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1.0;
+          gl.toneMappingExposure = 0.96;
+          gl.shadowMap.enabled = true;
+          gl.shadowMap.type = THREE.PCFSoftShadowMap;
         }}
       >
         <SceneContent {...props} />

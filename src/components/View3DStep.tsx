@@ -1,10 +1,10 @@
-import type { RefObject } from 'react';
+import { useCallback, useState, type RefObject } from 'react';
 import type { Draft } from '../types';
-import { Scene3D } from './Scene3D';
+import { Scene3D, type SceneQuality, type SceneView } from './Scene3D';
 import { CEILING_LABELS, FABRIC_LABELS } from '../labels';
 import { formatMeters } from '../geometry';
 import { lightsSummary } from '../summary';
-import { IconArrowLeft, IconRotate, IconSparkle } from './Icons';
+import { IconArrowLeft, IconSparkle } from './Icons';
 
 interface View3DStepProps {
   draft: Draft;
@@ -15,8 +15,56 @@ interface View3DStepProps {
   onGetCalc: () => void;
 }
 
+const Q_KEY = 'potolki.quality';
+const QM_KEY = 'potolki.quality.manual';
+
+function readQuality(): SceneQuality {
+  try {
+    return localStorage.getItem(Q_KEY) === 'low' ? 'low' : 'high';
+  } catch {
+    return 'high';
+  }
+}
+
+function readManual(): boolean {
+  try {
+    return localStorage.getItem(QM_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function storeQuality(q: SceneQuality, manual: boolean) {
+  try {
+    localStorage.setItem(Q_KEY, q);
+    if (manual) localStorage.setItem(QM_KEY, '1');
+  } catch {
+    // localStorage недоступен — просто не запоминаем
+  }
+}
+
 export function View3DStep({ draft, captureRef, autoRotate, onUserInteract, onBack, onGetCalc }: View3DStepProps) {
   const { room, ceiling, fabric, fixtures, cornices } = draft;
+  const [view, setView] = useState<SceneView>('room');
+  const [quality, setQuality] = useState<SceneQuality>(() => readQuality());
+  const [manual, setManual] = useState<boolean>(() => readManual());
+  const [autoNote, setAutoNote] = useState(false);
+
+  // Слабый телефон сам переходит на упрощённый вид; выбор пользователя не трогаем
+  const handleSlow = useCallback(() => {
+    if (manual) return;
+    setQuality('low');
+    storeQuality('low', false);
+    setAutoNote(true);
+  }, [manual]);
+
+  const toggleQuality = () => {
+    const next: SceneQuality = quality === 'high' ? 'low' : 'high';
+    setQuality(next);
+    setManual(true);
+    setAutoNote(false);
+    storeQuality(next, true);
+  };
 
   return (
     <div className="single-col single-col--wide">
@@ -34,8 +82,11 @@ export function View3DStep({ draft, captureRef, autoRotate, onUserInteract, onBa
           fixtures={fixtures}
           cornices={cornices}
           captureRef={captureRef}
-          autoRotate={autoRotate}
+          autoRotate={autoRotate && view === 'top'}
           onUserInteract={onUserInteract}
+          view={view}
+          quality={quality}
+          onSlow={handleSlow}
         />
         <div className="scene-chip scene-chip--top">
           <IconSparkle size={16} />
@@ -43,11 +94,38 @@ export function View3DStep({ draft, captureRef, autoRotate, onUserInteract, onBa
             {CEILING_LABELS[ceiling].short} · {FABRIC_LABELS[fabric].title.toLowerCase()}
           </span>
         </div>
-        <div className="scene-chip scene-chip--bottom">
-          <IconRotate size={16} />
-          <span>Крутите пальцем или мышкой</span>
+        <div className="scene-bar">
+          <div className="scene-seg" role="group" aria-label="Ракурс">
+            <button
+              type="button"
+              className={`scene-seg__btn${view === 'room' ? ' is-active' : ''}`}
+              aria-pressed={view === 'room'}
+              onClick={() => setView('room')}
+            >
+              В комнате
+            </button>
+            <button
+              type="button"
+              className={`scene-seg__btn${view === 'top' ? ' is-active' : ''}`}
+              aria-pressed={view === 'top'}
+              onClick={() => setView('top')}
+            >
+              Сверху
+            </button>
+          </div>
+          <button
+            type="button"
+            className={`scene-quality${quality === 'low' ? ' is-on' : ''}`}
+            aria-pressed={quality === 'low'}
+            onClick={toggleQuality}
+          >
+            {quality === 'high' ? 'Упрощённый вид' : 'Обычный вид'}
+          </button>
         </div>
       </div>
+      {autoNote && quality === 'low' && !manual && (
+        <p className="scene-note">Включили упрощённый вид: так комната двигается плавнее. Вернуть обычный можно кнопкой на картинке.</p>
+      )}
 
       <div className="summary-chips">
         <span className="summary-chip">
