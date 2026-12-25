@@ -1,0 +1,24 @@
+/* Высокий план узкой комнаты: больше высоты, чтобы подписи размеров читались на телефоне. */
+.plan-svg--tall {
+  max-height: min(54vh, 470px);
+}
+
+.plan-svg--interactive.plan-svg--tall {
+  max-height: min(58vh, 500px);
+}
+
+/* Высокий план не держим поверх формы: он занимал бы пол-экрана. */
+.two-col__preview:has(.plan-svg--tall) {
+  position: static;
+}
+
+@media (min-width: 900px) {
+  .plan-svg--tall,
+  .plan-svg--interactive.plan-svg--tall {
+    max-height: min(64vh, 560px);
+  }
+
+  .two-col__preview:has(.plan-svg--tall) {
+    position: sticky;
+  }
+}
