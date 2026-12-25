@@ -24,13 +24,14 @@ export function loadDraft(): Draft {
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<Draft>;
     const room = normalizeRoom({ ...base.room, ...(parsed.room ?? {}) });
-    const fixtures = sanitizeFixtures(room, Array.isArray(parsed.fixtures) ? parsed.fixtures : []);
+    const ceiling = parsed.ceiling ?? base.ceiling;
+    const fixtures = sanitizeFixtures(room, ceiling, Array.isArray(parsed.fixtures) ? parsed.fixtures : []);
     const cornices = sanitizeCornices(room, Array.isArray(parsed.cornices) ? parsed.cornices : []);
     const step = typeof parsed.step === 'number' ? Math.min(4, Math.max(0, Math.floor(parsed.step))) : 0;
     return {
       step,
       room,
-      ceiling: parsed.ceiling ?? base.ceiling,
+      ceiling,
       fabric: parsed.fabric ?? base.fabric,
       fixtures,
       cornices,

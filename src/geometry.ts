@@ -1,4 +1,4 @@
-import type { Cornice, Fixture, Room } from './types';
+import type { CeilingType, Cornice, Fixture, Cornice as CorniceType, FixtureType, Room } from './types';
 
 export interface Pt {
   x: number;
@@ -22,10 +22,12 @@ export function round1(v: number) {
 }
 
 export function normalizeRoom(room: Room): Room {
-  const length = clamp(round1(room.length), LIMITS.minSide, LIMITS.maxSide);
-  const width = clamp(round1(room.width), LIMITS.minSide, LIMITS.maxSide);
-  const cutLength = clamp(round1(room.cutLength), LIMITS.minCut, Math.max(LIMITS.minCut, length - 1));
-  const cutWidth = clamp(round1(room.cutWidth), LIMITS.minCut, Math.max(LIMITS.minCut, width - 1));
+  // У Г-образной комнаты каждая сторона должна вмещать вырез (минимум 0,6 м) и остаток (минимум 1 м).
+  const minSide = room.shape === 'l' ? LIMITS.minCut + 1 : LIMITS.minSide;
+  const length = round1(clamp(round1(room.length), minSide, LIMITS.maxSide));
+  const width = round1(clamp(round1(room.width), minSide, LIMITS.maxSide));
+  const cutLength = round1(clamp(round1(room.cutLength), LIMITS.minCut, Math.max(LIMITS.minCut, length - 1)));
+  const cutWidth = round1(clamp(round1(room.cutWidth), LIMITS.minCut, Math.max(LIMITS.minCut, width - 1)));
   return { shape: room.shape, length, width, cutLength, cutWidth };
 }
 
@@ -52,12 +54,13 @@ export function getPolygon(room: Room): Pt[] {
   ];
 }
 
-/** Комната, сжатая внутрь на d метров по всем стенам. */
+/** Комната, сжатая внутрь на d метров по всем стенам.
+ *  Для Г-образной формы отступ уменьшается, если вырез слишком большой:
+ *  внутренний контур всегда остаётся внутри комнаты и повторяет её форму. */
 export function getInnerPolygon(room: Room, d: number): Pt[] {
   const { length: W, width: H } = room;
-  const maxD = Math.min(W, H) * 0.22;
-  const dd = Math.min(d, Math.max(0.1, maxD));
   if (room.shape === 'rect') {
+    const dd = Math.min(d, Math.min(W, H) * 0.22);
     return [
       { x: dd, y: dd },
       { x: W - dd, y: dd },
@@ -67,11 +70,12 @@ export function getInnerPolygon(room: Room, d: number): Pt[] {
   }
   const cx = Math.min(room.cutLength, W - 1);
   const cy = Math.min(room.cutWidth, H - 1);
+  // Ширина и высота оставшихся «полок» Г-образной комнаты (не меньше 1 м).
+  const armW = W - cx;
+  const armH = H - cy;
+  const dd = Math.min(d, W * 0.22, H * 0.22, armW / 2 - 0.12, armH / 2 - 0.12);
   const vx = W - cx - dd;
   const hy = H - cy - dd;
-  if (vx <= dd + 0.2 || hy <= dd + 0.2) {
-    return getInnerPolygon({ ...room, shape: 'rect', cutLength: 0, cutWidth: 0 }, dd);
-  }
   return [
     { x: dd, y: dd },
     { x: vx, y: dd },
@@ -80,6 +84,16 @@ export function getInnerPolygon(room: Room, d: number): Pt[] {
     { x: W - dd, y: H - dd },
     { x: dd, y: H - dd },
   ];
+}
+
+/** Внутренний контур второго уровня. Общий для плана, 3D и картинки заявки. */
+export function getTwoLevelPolygon(room: Room): Pt[] {
+  return getInnerPolygon(room, Math.min(0.55, Math.min(room.length, room.width) * 0.16));
+}
+
+/** Линия света по периметру. Общая для плана, 3D и картинки заявки. */
+export function getLightLinePolygon(room: Room): Pt[] {
+  return getInnerPolygon(room, Math.min(0.4, Math.min(room.length, room.width) * 0.14));
 }
 
 /** Прямоугольник ниши внутри комнаты. */
@@ -144,21 +158,70 @@ export function isInsideUsable(room: Room, pt: Pt, margin: number) {
   return pointInPolygon(pt, poly) && distToBoundary(pt, poly) >= margin;
 }
 
+/** Минимальный отступ от стены для светильника (м). */
+export function fixtureWallMargin(type: FixtureType) {
+  return type === 'chandelier' ? 0.45 : 0.3;
+}
+
+/** Минимальное расстояние между центрами светильников (м). */
+export function fixtureSpacing(a: FixtureType, b: FixtureType) {
+  return a === 'chandelier' || b === 'chandelier' ? 0.75 : 0.45;
+}
+
+/** Расстояние от точки до замкнутого контура (ломаной). */
+export function distToPolyline(pt: Pt, poly: Pt[], closed = true) {
+  let min = Infinity;
+  const edges = closed ? poly.length : poly.length - 1;
+  for (let i = 0; i < edges; i++) {
+    const d = distToSegment(pt, poly[i], poly[(i + 1) % poly.length]).dist;
+    if (d < min) min = d;
+  }
+  return min;
+}
+
+/** Зазор между светильником и линией второго уровня, световой линии или краем ниши (м). */
+export const FIXTURE_GAP = 0.06;
+
+/** Радиус значка светильника на плане (м). */
+export const FIXTURE_RADIUS: Record<FixtureType, number> = { spot: 0.12, chandelier: 0.235 };
+
 /** Проверяет, можно ли поставить светильник в точку. Возвращает текст ошибки или null. */
 export function checkFixturePlacement(
   room: Room,
+  ceiling: CeilingType,
   fixtures: Fixture[],
-  type: Fixture['type'],
+  type: FixtureType,
   pt: Pt,
   ignoreId?: string,
 ): string | null {
-  const margin = type === 'chandelier' ? 0.4 : 0.25;
+  const margin = fixtureWallMargin(type);
   if (!isInsideUsable(room, pt, margin)) return 'Слишком близко к стене. Сдвиньте немного внутрь.';
-  const minGap = type === 'chandelier' ? 0.5 : 0.3;
+
+  const clear = FIXTURE_RADIUS[type] + FIXTURE_GAP;
+  if (ceiling === 'two-level') {
+    if (distToPolyline(pt, getTwoLevelPolygon(room)) < clear) {
+      return 'Здесь проходит граница второго уровня. Поставьте светильник на уровень или на бортик подальше от линии.';
+    }
+  } else if (ceiling === 'light-line') {
+    if (distToPolyline(pt, getLightLinePolygon(room)) < clear) {
+      return 'Здесь проходит световая линия. Отступите от неё немного.';
+    }
+  } else if (ceiling === 'niche') {
+    const n = getNicheRect(room);
+    const rect: Pt[] = [
+      { x: n.x0, y: n.y0 },
+      { x: n.x1, y: n.y0 },
+      { x: n.x1, y: n.y1 },
+      { x: n.x0, y: n.y1 },
+    ];
+    if (distToPolyline(pt, rect) < clear) {
+      return 'Здесь край ниши. Отступите от края ниши немного.';
+    }
+  }
+
   for (const f of fixtures) {
     if (f.id === ignoreId) continue;
-    const need = type === 'chandelier' || f.type === 'chandelier' ? 0.5 : minGap;
-    if (Math.hypot(f.x - pt.x, f.y - pt.y) < need) {
+    if (Math.hypot(f.x - pt.x, f.y - pt.y) < fixtureSpacing(type, f.type)) {
       return type === 'chandelier' || f.type === 'chandelier'
         ? 'Люстра стоит слишком близко к другому светильнику.'
         : 'Светильники стоят слишком близко друг к другу.';
@@ -202,7 +265,7 @@ export function corniceSegment(room: Room, cornice: Cornice): [Pt, Pt] | null {
   const start = clamp(cornice.start, 0.05, len - 0.05);
   const end = clamp(cornice.end, start, len - 0.05);
   if (end - start < 0.1) return null;
-  // нормаль к стене
+  // внутренняя нормаль
   const nx = uy;
   const ny = -ux;
   const inset = 0.07;
@@ -219,9 +282,9 @@ export function corniceSegment(room: Room, cornice: Cornice): [Pt, Pt] | null {
   return [s, e];
 }
 
-export function sanitizeCornices(room: Room, cornices: Cornice[]): Cornice[] {
+export function sanitizeCornices(room: Room, cornices: CorniceType[]): CorniceType[] {
   const poly = getPolygon(room);
-  const result: Cornice[] = [];
+  const result: CorniceType[] = [];
   for (const c of cornices) {
     const a = poly[c.wall];
     const b = poly[(c.wall + 1) % poly.length];
@@ -236,8 +299,15 @@ export function sanitizeCornices(room: Room, cornices: Cornice[]): Cornice[] {
   return result;
 }
 
-export function sanitizeFixtures(room: Room, fixtures: Fixture[]): Fixture[] {
-  return fixtures.filter((f) => checkFixturePlacement(room, fixtures.filter((o) => o.id !== f.id), f.type, f, f.id) === null);
+/** Убирает светильники, которые больше не подходят комнате или потолку. */
+export function sanitizeFixtures(room: Room, ceiling: CeilingType, fixtures: Fixture[]): Fixture[] {
+  const kept: Fixture[] = [];
+  for (const f of fixtures) {
+    if (!f || (f.type !== 'spot' && f.type !== 'chandelier')) continue;
+    if (!Number.isFinite(f.x) || !Number.isFinite(f.y)) continue;
+    if (checkFixturePlacement(room, ceiling, kept, f.type, f, f.id) === null) kept.push(f);
+  }
+  return kept;
 }
 
 export function formatMeters(v: number) {
@@ -255,7 +325,7 @@ export function formatDims(room: Room) {
 
 export const ROOM_PRESETS: Array<{ label: string; room: Room }> = [
   { label: 'Спальня 3 × 3', room: { shape: 'rect', length: 3, width: 3, cutLength: 2, cutWidth: 1.5 } },
-  { label: 'Кухня 2,5 × 3', room: { shape: 'rect', length: 3, width: 2.5, cutLength: 2, cutWidth: 1.5 } },
+  { label: 'Кухня 2,5 × 3', room: { shape: 'rect', length: 3, width: 3, cutLength: 2, cutWidth: 1.5 } },
   { label: 'Комната 4 × 3', room: { shape: 'rect', length: 4, width: 3, cutLength: 2, cutWidth: 1.6 } },
   { label: 'Гостиная 5 × 4', room: { shape: 'rect', length: 5, width: 4, cutLength: 2, cutWidth: 1.6 } },
   { label: 'Кухня-гостиная Г', room: { shape: 'l', length: 5.5, width: 4, cutLength: 2, cutWidth: 2 } },
