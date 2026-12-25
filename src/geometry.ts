@@ -325,7 +325,7 @@ export function formatDims(room: Room) {
 
 export const ROOM_PRESETS: Array<{ label: string; room: Room }> = [
   { label: 'Спальня 3 × 3', room: { shape: 'rect', length: 3, width: 3, cutLength: 2, cutWidth: 1.5 } },
-  { label: 'Кухня 2,5 × 3', room: { shape: 'rect', length: 3, width: 3, cutLength: 2, cutWidth: 1.5 } },
+  { label: 'Кухня 2,5 × 3', room: { shape: 'rect', length: 3, width: 2.5, cutLength: 2, cutWidth: 1.5 } },
   { label: 'Комната 4 × 3', room: { shape: 'rect', length: 4, width: 3, cutLength: 2, cutWidth: 1.6 } },
   { label: 'Гостиная 5 × 4', room: { shape: 'rect', length: 5, width: 4, cutLength: 2, cutWidth: 1.6 } },
   { label: 'Кухня-гостиная Г', room: { shape: 'l', length: 5.5, width: 4, cutLength: 2, cutWidth: 2 } },
