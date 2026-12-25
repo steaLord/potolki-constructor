@@ -7,8 +7,9 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { CeilingType, Cornice, FabricType, Fixture, Room } from '../types';
 import {
   corniceSegment,
-  getInnerPolygon,
+  getLightLinePolygon,
   getNicheRect,
+  getTwoLevelPolygon,
   getPolygon,
   pointInPolygon,
   type Pt,
@@ -295,8 +296,8 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   const fittedRef = useRef('');
 
   const poly = useMemo(() => getPolygon(room), [room]);
-  const innerTwo = useMemo(() => getInnerPolygon(room, Math.min(0.55, Math.min(W, H) * 0.16)), [room, W, H]);
-  const innerLine = useMemo(() => getInnerPolygon(room, Math.min(0.4, Math.min(W, H) * 0.14)), [room, W, H]);
+  const innerTwo = useMemo(() => getTwoLevelPolygon(room), [room]);
+  const innerLine = useMemo(() => getLightLinePolygon(room), [room]);
   const niche = useMemo(() => getNicheRect(room), [room]);
   const nichePts = useMemo<Pt[]>(
     () => [
