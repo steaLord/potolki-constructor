@@ -30,6 +30,10 @@ import type { Scene3DProps } from './scene3dKit';
 
 export type { SceneView, SceneQuality, Scene3DProps } from './scene3dKit';
 
+/** Размер снимка для заявки: совпадает с рамкой карточки в картинке заявки. */
+export const SNAPSHOT_W = 984;
+export const SNAPSHOT_H = 580;
+
 function PerfProbe({ active, onSlow }: { active: boolean; onSlow?: () => void }) {
   const acc = useRef({ t: 0, n: 0, done: false });
   useEffect(() => {
@@ -194,7 +198,8 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
     return () => ctrl.removeEventListener('change', clampCam);
   }, [view, camera, W, H, poly, topY]);
 
-  // Снимок для заявки: всегда основной ракурс из комнаты
+  // Снимок для заявки: всегда основной ракурс из комнаты в отдельном кадре 984×580,
+  // чтобы картинка выглядела одинаково на телефоне и на компьютере.
   useEffect(() => {
     captureRef.current = () => {
       const ctrl = controls.current;
@@ -204,8 +209,9 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
       const prevFov = cam.fov;
       const prevAspect = cam.aspect;
       const prevTarget = ctrl ? ctrl.target.clone() : new THREE.Vector3(0, TARGET_Y, 0);
+      const prevPixelRatio = gl.getPixelRatio();
       // Кадр для карточки заявки — горизонтальный, как рамка 984×580 в картинке заявки.
-      const cardAspect = 984 / 580;
+      const cardAspect = SNAPSHOT_W / SNAPSHOT_H;
       cam.aspect = cardAspect;
       cam.fov = roomFov(cardAspect);
       cam.updateProjectionMatrix();
@@ -218,13 +224,19 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
         cam.lookAt(new THREE.Vector3(...roomCam.target));
       }
       cam.updateMatrixWorld();
-      gl.render(scene, cam);
       let url: string | null = null;
       try {
+        // Временно меняем размер буфера холста под горизонтальный кадр.
+        gl.setPixelRatio(1);
+        gl.setSize(SNAPSHOT_W, SNAPSHOT_H, false);
+        gl.render(scene, cam);
         url = gl.domElement.toDataURL('image/jpeg', 0.9);
       } catch {
         url = null;
       }
+      // Возвращаем холст и камеру как было.
+      gl.setPixelRatio(prevPixelRatio);
+      gl.setSize(size.width, size.height, false);
       cam.fov = prevFov;
       cam.aspect = prevAspect;
       cam.updateProjectionMatrix();
@@ -241,7 +253,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
     return () => {
       captureRef.current = null;
     };
-  }, [captureRef, camera, gl, scene, aspect, roomCam]);
+  }, [captureRef, camera, gl, scene, aspect, roomCam, size.width, size.height]);
 
   const fixtureSurfaceY = (pt: Pt) => {
     if (ceiling === 'two-level') return pointInPolygon(pt, innerTwo) ? UPPER_Y : LOWER_Y;
