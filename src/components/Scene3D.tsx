@@ -18,12 +18,11 @@ import {
   VIEW_DIR,
   getFloorTexture,
   getGlowTexture,
-  interiorCamera,
   makeEnvScene,
   ribbonSamples,
-  roomFov,
   topDistance,
 } from './scene3dKit';
+import { roomCamera } from '../camera';
 import { Baseboards, Chandelier3D, GlowRibbon, PlanarPolygon, Skirt, Slab, Spot3D, Walls } from './Scene3DParts';
 
 import type { Scene3DProps } from './scene3dKit';
@@ -80,10 +79,14 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   const topY = ceiling === 'two-level' ? UPPER_Y : BASE_Y;
   const wallH = ceiling === 'two-level' ? LOWER_Y : BASE_Y;
   const fabricMat = FABRIC_MATS[fabric];
-  const roomCam = useMemo(() => interiorCamera(room, ceiling), [room, ceiling]);
+  const roomCam = useMemo(() => roomCamera(room, ceiling, aspect), [room, ceiling, aspect]);
+  // Тесная Г-комната показывается сверху под углом («дом без крыши»): потолок и вырез видны целиком.
+  const dollhouse = roomCam.mode === 'dollhouse';
+  // Сверху под углом освещение и управление — как у вида «Сверху».
+  const topLike = view === 'top' || (view === 'room' && dollhouse);
   const glowTex = useMemo(() => getGlowTexture(), []);
   const floorTex = useMemo(() => getFloorTexture(), []);
-  const shadow = !low && view === 'room';
+  const shadow = !low && !topLike;
 
   // Фон: мягкий светлый градиент
   useEffect(() => {
@@ -134,7 +137,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   useEffect(() => {
     const ctrl = controls.current;
     const cam = camera as THREE.PerspectiveCamera;
-    cam.fov = view === 'room' ? roomFov(aspect) : 40;
+    cam.fov = view === 'room' ? roomCam.fov : 40;
     cam.updateProjectionMatrix();
     const key = `${view}:${W}x${H}:${room.shape}:${room.cutLength}:${room.cutWidth}:${ceiling === 'two-level' ? 1 : 0}`;
     if (initKeyRef.current !== key) {
@@ -142,6 +145,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
       if (view === 'room') {
         cam.position.set(...roomCam.pos);
         ctrl?.target.set(...roomCam.target);
+        ctrl?.update();
       } else {
         const d = topDistance(span, aspect);
         cam.position.set(VIEW_DIR.x * d, TARGET_Y + VIEW_DIR.y * d, VIEW_DIR.z * d);
@@ -154,7 +158,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   // В виде из комнаты камера не выходит за стены и не проваливается под пол
   useEffect(() => {
     const ctrl = controls.current;
-    if (!ctrl || view !== 'room') return;
+    if (!ctrl || view !== 'room' || dollhouse) return;
     let busy = false;
     const clampCam = () => {
       if (busy) return;
@@ -196,7 +200,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
     };
     ctrl.addEventListener('change', clampCam);
     return () => ctrl.removeEventListener('change', clampCam);
-  }, [view, camera, W, H, poly, topY]);
+  }, [view, camera, W, H, poly, topY, dollhouse]);
 
   // Снимок для заявки: всегда основной ракурс из комнаты в отдельном кадре 984×580,
   // чтобы картинка выглядела одинаково на телефоне и на компьютере.
@@ -212,16 +216,17 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
       const prevPixelRatio = gl.getPixelRatio();
       // Кадр для карточки заявки — горизонтальный, как рамка 984×580 в картинке заявки.
       const cardAspect = SNAPSHOT_W / SNAPSHOT_H;
+      const cardCam = roomCamera(room, ceiling, cardAspect);
       cam.aspect = cardAspect;
-      cam.fov = roomFov(cardAspect);
+      cam.fov = cardCam.fov;
       cam.updateProjectionMatrix();
-      cam.position.set(...roomCam.pos);
+      cam.position.set(...cardCam.pos);
       if (ctrl) {
         ctrl.enabled = false;
-        ctrl.target.set(...roomCam.target);
+        ctrl.target.set(...cardCam.target);
         ctrl.update();
       } else {
-        cam.lookAt(new THREE.Vector3(...roomCam.target));
+        cam.lookAt(new THREE.Vector3(...cardCam.target));
       }
       cam.updateMatrixWorld();
       let url: string | null = null;
@@ -253,7 +258,7 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
     return () => {
       captureRef.current = null;
     };
-  }, [captureRef, camera, gl, scene, aspect, roomCam, size.width, size.height]);
+  }, [captureRef, camera, gl, scene, room, ceiling, size.width, size.height]);
 
   const fixtureSurfaceY = (pt: Pt) => {
     if (ceiling === 'two-level') return pointInPolygon(pt, innerTwo) ? UPPER_Y : LOWER_Y;
@@ -279,9 +284,9 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
   return (
     <>
       {/* Общий свет */}
-      <ambientLight intensity={view === 'room' ? 0.14 : 0.34} color="#FFF4E6" />
-      <hemisphereLight args={['#FFF6EA', '#B9A48A', view === 'room' ? 0.24 : 0.46]} />
-      {view === 'room' ? (
+      <ambientLight intensity={!topLike ? 0.14 : 0.34} color="#FFF4E6" />
+      <hemisphereLight args={['#FFF6EA', '#B9A48A', !topLike ? 0.24 : 0.46]} />
+      {!topLike ? (
         <>
           {/* Мягкий «свет из окна»: даёт объём стенам и полу */}
           <directionalLight
@@ -386,14 +391,14 @@ function SceneContent({ room, ceiling, fabric, fixtures, cornices, captureRef, a
         enablePan={false}
         enableDamping
         dampingFactor={0.08}
-        rotateSpeed={view === 'room' ? 0.55 : 0.75}
+        rotateSpeed={view === 'room' && !dollhouse ? 0.55 : 0.75}
         zoomSpeed={0.6}
         autoRotate={autoRotate && view === 'top'}
         autoRotateSpeed={0.7}
-        minDistance={view === 'room' ? 0.35 : 1.2}
-        maxDistance={view === 'room' ? Math.max(2.2, span * 1.9) : Math.max(11, span * 3.8)}
-        minPolarAngle={view === 'room' ? 0.7 : 0.14}
-        maxPolarAngle={view === 'room' ? 2.35 : 1.42}
+        minDistance={!topLike ? 0.35 : 1.2}
+        maxDistance={!topLike ? Math.max(2.2, span * 1.9) : Math.max(11, span * 3.8)}
+        minPolarAngle={!topLike ? 0.7 : 0.14}
+        maxPolarAngle={!topLike ? 2.35 : 1.42}
         onStart={onUserInteract}
       />
 
