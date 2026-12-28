@@ -109,6 +109,56 @@ export function getNicheRect(room: Room) {
   return { x0: d, y0: d, x1, y1: H - d };
 }
 
+/** Точка попала в вырезанный угол Г-образной комнаты (потолка там нет). */
+export function isInCut(room: Room, pt: Pt): boolean {
+  if (room.shape !== 'l') return false;
+  const W = room.length;
+  const H = room.width;
+  const cx = Math.min(room.cutLength, W - 1);
+  const cy = Math.min(room.cutWidth, H - 1);
+  const eps = 1e-6;
+  return pt.x > W - cx + eps && pt.y < H - cy - eps;
+}
+
+/** Центр площади многоугольника (для камеры и курсора на плане). */
+export function polygonCentroid(poly: Pt[]): Pt | null {
+  let a2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const cross = a.x * b.y - b.x * a.y;
+    a2 += cross;
+    cx += (a.x + b.x) * cross;
+    cy += (a.y + b.y) * cross;
+  }
+  if (Math.abs(a2) < 1e-9) return null;
+  return { x: cx / (3 * a2), y: cy / (3 * a2) };
+}
+
+/** Самая «просторная» точка комнаты: максимум расстояния до стен. */
+export function bestInteriorPoint(room: Room): Pt {
+  const poly = getPolygon(room);
+  const W = room.length;
+  const H = room.width;
+  const step = Math.max(0.05, Math.min(W, H) / 24);
+  let best: Pt = { x: W / 2, y: H / 2 };
+  let bestDist = -1;
+  for (let x = step / 2; x < W; x += step) {
+    for (let y = step / 2; y < H; y += step) {
+      const p = { x, y };
+      if (!pointInPolygon(p, poly)) continue;
+      const d = distToBoundary(p, poly);
+      if (d > bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+  }
+  return best;
+}
+
 export function pointInPolygon(pt: Pt, poly: Pt[]) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
