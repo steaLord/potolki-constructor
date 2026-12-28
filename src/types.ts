@@ -64,4 +64,6 @@ export interface Lead {
   cornices: Cornice[];
   message: string;
   image: string | null;
+  /** Удалось ли сохранить заявку в браузере (для честного текста на экране). */
+  saved?: 'ok' | 'no-image' | 'failed';
 }
