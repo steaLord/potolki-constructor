@@ -107,9 +107,15 @@ function drawPlanCard(
   const H = room.width;
   const poly = getPolygon(room);
 
-  const scale = Math.min((w - 24) / (W + 0.75), (h - 24) / (H + 0.75));
-  const ox = x + (w - W * scale) / 2 + 0.28 * scale;
-  const oy = y + (h - H * scale) / 2 - 0.02 * scale;
+  const isL = room.shape === 'l';
+  // Справа от плана оставляем место для подписи ширины выреза.
+  const padLeft = 0.7;
+  const padRight = isL ? 1.9 : 0.3;
+  const padTop = isL ? 0.34 : 0.05;
+  const padBottom = 0.9;
+  const scale = Math.min((w - 8) / (W + padLeft + padRight), (h - 8) / (H + padTop + padBottom));
+  const ox = x + (w - (W + padLeft + padRight) * scale) / 2 + padLeft * scale;
+  const oy = y + (h - (H + padTop + padBottom) * scale) / 2 + padTop * scale;
   const P = (p: Pt) => ({ x: ox + p.x * scale, y: oy + p.y * scale });
 
   const pathPoly = (pts: Pt[]) => {
@@ -247,10 +253,10 @@ function drawPlanCard(
   ctx.lineTo(a1.x, P({ x: W, y: H + 0.05 }).y);
   ctx.stroke();
   ctx.fillStyle = '#2B3540';
-  font(ctx, 700, 24);
+  font(ctx, 700, 21);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const bottomLabel = P({ x: W / 2, y: H + 0.66 });
+  const bottomLabel = P({ x: W / 2, y: H + 0.64 });
   ctx.fillText(`${formatMeters(W)} м`, bottomLabel.x, bottomLabel.y);
 
   const l0 = P({ x: -0.34, y: 0 });
@@ -265,12 +271,40 @@ function drawPlanCard(
   ctx.moveTo(P({ x: -0.05, y: H }).x, l1.y);
   ctx.lineTo(P({ x: -0.44, y: H }).x, l1.y);
   ctx.stroke();
-  const leftLabel = P({ x: -0.58, y: H / 2 });
+  const leftLabel = P({ x: -0.56, y: H / 2 });
   ctx.save();
   ctx.translate(leftLabel.x, leftLabel.y);
   ctx.rotate(-Math.PI / 2);
   ctx.fillText(`${formatMeters(H)} м`, 0, 0);
   ctx.restore();
+
+  // Подписи выреза Г-образной комнаты: длина над внутренней стеной и ширина справа.
+  if (isL) {
+    const cutL = Math.min(room.cutLength, W - 1);
+    const cutW = Math.min(room.cutWidth, H - 1);
+    const lineY = H - cutW - 0.26;
+    const cx0 = P({ x: W - cutL, y: lineY });
+    const cx1 = P({ x: W, y: lineY });
+    ctx.strokeStyle = '#B8C0C9';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx0.x, cx0.y);
+    ctx.lineTo(cx1.x, cx1.y);
+    ctx.moveTo(cx0.x, cx0.y + 0.1 * scale);
+    ctx.lineTo(cx0.x, cx0.y - 0.1 * scale);
+    ctx.moveTo(cx1.x, cx1.y + 0.1 * scale);
+    ctx.lineTo(cx1.x, cx1.y - 0.1 * scale);
+    ctx.stroke();
+    ctx.fillStyle = '#2B3540';
+    font(ctx, 700, 18);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${formatMeters(cutL)} м`, (cx0.x + cx1.x) / 2, cx0.y - 0.3 * scale);
+
+    const cw = P({ x: W + 0.14, y: H - cutW / 2 });
+    ctx.textAlign = 'left';
+    ctx.fillText(`${formatMeters(cutW)} м`, cw.x, cw.y);
+  }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 }

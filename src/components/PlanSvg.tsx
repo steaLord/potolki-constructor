@@ -1,14 +1,17 @@
-import { useMemo, type MouseEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { CeilingType, Cornice, FabricType, Fixture, Room } from '../types';
 import {
+  bestInteriorPoint,
   corniceSegment,
   formatMeters,
   getLightLinePolygon,
   getNicheRect,
   getPolygon,
   getTwoLevelPolygon,
+  pointInPolygon,
   type Pt,
 } from '../geometry';
+import { planMetrics } from '../planLayout';
 
 interface PlanSvgProps {
   room: Room;
@@ -20,6 +23,7 @@ interface PlanSvgProps {
   showDims?: boolean;
   showDecor?: boolean;
   onPoint?: (pt: Pt) => void;
+  onCursorChange?: (pt: Pt | null) => void;
   ariaLabel?: string;
 }
 
@@ -43,6 +47,7 @@ export function PlanSvg({
   showDims = true,
   showDecor = true,
   onPoint,
+  onCursorChange,
   ariaLabel = 'План потолка',
 }: PlanSvgProps) {
   const W = room.length;
@@ -52,26 +57,63 @@ export function PlanSvg({
   const isL = room.shape === 'l';
   const cutL = Math.min(room.cutLength, W - 1);
   const cutW = Math.min(room.cutWidth, H - 1);
-
-  // Вытянутая комната: увеличиваем подписи и отступы, чтобы размеры читались на телефоне.
-  const k = showDims
-    ? Math.min(2.2, Math.max(1, Math.max(W, H) / 5.2, Math.max(W, H) / Math.min(W, H) / 2.9))
-    : 1;
-  const k2 = Math.min(k, 1.3);
-  const padL = showDims ? 0.84 * k : 0.22;
-  const padT = showDims ? (isL ? 0.86 * k : 0.22) : 0.22;
-  const padR = showDims ? (isL ? 0.9 * k : 0.24) : 0.22;
-  const padB = showDims ? 0.86 * k : 0.22;
-  const vbW = W + padL + padR;
-  const vbH = H + padT + padB;
-  const viewBox = `${-padL} ${-padT} ${vbW} ${vbH}`;
+  const m = useMemo(() => planMetrics(room, showDims), [room, showDims]);
+  const viewBox = `${-m.padL} ${-m.padT} ${m.vbW} ${m.vbH}`;
   // Узкая длинная комната: даём плану больше высоты, чтобы подписи читались.
   const isTall = H > W * 2.4;
+  const gap = 0.06 * m.k;
 
   const innerTwo = useMemo(() => getTwoLevelPolygon(room), [room]);
   const innerLine = useMemo(() => getLightLinePolygon(room), [room]);
   const niche = useMemo(() => getNicheRect(room), [room]);
   const clipId = useMemo(() => `room-clip-${Math.random().toString(36).slice(2, 8)}`, []);
+  const descId = useId();
+
+  // Курсор для управления планом с клавиатуры.
+  const [cursor, setCursor] = useState<Pt | null>(null);
+  const [focused, setFocused] = useState(false);
+
+  const updateCursor = (pt: Pt | null) => {
+    setCursor(pt);
+    onCursorChange?.(pt);
+  };
+
+  useEffect(() => {
+    if (!interactive) return;
+    setCursor((prev) => prev ?? bestInteriorPoint(room));
+  }, [interactive, room]);
+
+  const stepCursor = (prev: Pt, dx: number, dy: number): Pt => {
+    const tryPoint = (x: number, y: number): Pt | null => {
+      if (x < 0.02 || x > W - 0.02 || y < 0.02 || y > H - 0.02) return null;
+      const p = { x, y };
+      return pointInPolygon(p, poly) ? p : null;
+    };
+    return (
+      tryPoint(prev.x + dx, prev.y + dy) ??
+      tryPoint(prev.x + dx, prev.y) ??
+      tryPoint(prev.x, prev.y + dy) ??
+      prev
+    );
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (!interactive || !onPoint) return;
+    const base = cursor ?? bestInteriorPoint(room);
+    const step = e.shiftKey ? 0.5 : 0.1;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      updateCursor(stepCursor(base, dx, dy));
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      updateCursor(base);
+      onPoint(base);
+    }
+  };
 
   const handleClick = (e: MouseEvent<SVGSVGElement>) => {
     if (!interactive || !onPoint) return;
@@ -79,6 +121,7 @@ export function PlanSvg({
     const ctm = svg.getScreenCTM();
     if (!ctm) return;
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+    if (pointInPolygon(p, poly)) updateCursor(p);
     onPoint({ x: p.x, y: p.y });
   };
 
@@ -91,11 +134,22 @@ export function PlanSvg({
     <svg
       className={`plan-svg${interactive ? ' plan-svg--interactive' : ''}${isTall ? ' plan-svg--tall' : ''}`}
       viewBox={viewBox}
-      role="img"
+      role={interactive ? 'application' : 'img'}
       aria-label={ariaLabel}
+      aria-describedby={interactive ? descId : undefined}
+      tabIndex={interactive ? 0 : undefined}
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       preserveAspectRatio="xMidYMid meet"
     >
+      {interactive && (
+        <desc id={descId}>
+          Стрелки двигают курсор по плану с шагом 10 см, с Shift — 50 см. Enter или пробел ставят выбранный элемент в
+          позицию курсора.
+        </desc>
+      )}
       <defs>
         <clipPath id={clipId}>
           <polygon points={points} />
@@ -216,32 +270,42 @@ export function PlanSvg({
         ),
       )}
 
+      {/* Курсор для клавиатуры */}
+      {interactive && cursor && focused && (
+        <g className="plan-cursor" transform={`translate(${cursor.x} ${cursor.y})`} aria-hidden="true">
+          <circle r={0.24} fill="none" stroke="#0E7C6B" strokeWidth={0.055} strokeDasharray="0.12 0.1" />
+          <line x1={-0.34} y1={0} x2={0.34} y2={0} stroke="#0E7C6B" strokeWidth={0.045} />
+          <line x1={0} y1={-0.34} x2={0} y2={0.34} stroke="#0E7C6B" strokeWidth={0.045} />
+          <circle r={0.07} fill="#0E7C6B" />
+        </g>
+      )}
+
       {/* Размеры */}
       {showDims && (
         <g style={textStyle}>
           {/* Нижняя сторона: длина */}
-          <line x1={0} y1={H + 0.06 * k} x2={0} y2={H + 0.44 * k} stroke={DIM_LINE} strokeWidth={0.018} />
-          <line x1={W} y1={H + 0.06 * k} x2={W} y2={H + 0.44 * k} stroke={DIM_LINE} strokeWidth={0.018} />
-          <line x1={0} y1={H + 0.34 * k} x2={W} y2={H + 0.34 * k} stroke={DIM_LINE} strokeWidth={0.02} />
-          <line x1={-0.06 * k} y1={H + 0.34 * k} x2={0.06 * k} y2={H + 0.34 * k} stroke={DIM} strokeWidth={0.028} />
-          <line x1={W - 0.06 * k} y1={H + 0.34 * k} x2={W + 0.06 * k} y2={H + 0.34 * k} stroke={DIM} strokeWidth={0.028} />
-          <text x={W / 2} y={H + 0.66 * k} textAnchor="middle" fontSize={0.27 * k} fill={INK}>
+          <line x1={0} y1={H + gap} x2={0} y2={H + m.bottomLine + 0.1 * m.k} stroke={DIM_LINE} strokeWidth={0.018} />
+          <line x1={W} y1={H + gap} x2={W} y2={H + m.bottomLine + 0.1 * m.k} stroke={DIM_LINE} strokeWidth={0.018} />
+          <line x1={0} y1={H + m.bottomLine} x2={W} y2={H + m.bottomLine} stroke={DIM_LINE} strokeWidth={0.02} />
+          <line x1={-gap} y1={H + m.bottomLine} x2={gap} y2={H + m.bottomLine} stroke={DIM} strokeWidth={0.028} />
+          <line x1={W - gap} y1={H + m.bottomLine} x2={W + gap} y2={H + m.bottomLine} stroke={DIM} strokeWidth={0.028} />
+          <text x={W / 2} y={H + m.bottomLabel} textAnchor="middle" fontSize={m.fontMain} fill={INK}>
             {formatMeters(W)} м
           </text>
 
           {/* Левая сторона: ширина */}
-          <line x1={-0.06 * k} y1={0} x2={-0.44 * k} y2={0} stroke={DIM_LINE} strokeWidth={0.018} />
-          <line x1={-0.06 * k} y1={H} x2={-0.44 * k} y2={H} stroke={DIM_LINE} strokeWidth={0.018} />
-          <line x1={-0.34 * k} y1={0} x2={-0.34 * k} y2={H} stroke={DIM_LINE} strokeWidth={0.02} />
-          <line x1={-0.34 * k} y1={-0.06 * k} x2={-0.34 * k} y2={0.06 * k} stroke={DIM} strokeWidth={0.028} />
-          <line x1={-0.34 * k} y1={H - 0.06 * k} x2={-0.34 * k} y2={H + 0.06 * k} stroke={DIM} strokeWidth={0.028} />
+          <line x1={-gap} y1={0} x2={-m.leftLine - 0.1 * m.k} y2={0} stroke={DIM_LINE} strokeWidth={0.018} />
+          <line x1={-gap} y1={H} x2={-m.leftLine - 0.1 * m.k} y2={H} stroke={DIM_LINE} strokeWidth={0.018} />
+          <line x1={-m.leftLine} y1={0} x2={-m.leftLine} y2={H} stroke={DIM_LINE} strokeWidth={0.02} />
+          <line x1={-m.leftLine} y1={-gap} x2={-m.leftLine} y2={gap} stroke={DIM} strokeWidth={0.028} />
+          <line x1={-m.leftLine} y1={H - gap} x2={-m.leftLine} y2={H + gap} stroke={DIM} strokeWidth={0.028} />
           <text
-            x={-0.5 * k}
+            x={-m.leftLabel}
             y={H / 2}
             textAnchor="middle"
-            fontSize={0.27 * k}
+            fontSize={m.fontMain}
             fill={INK}
-            transform={`rotate(-90 ${-0.5 * k} ${H / 2})`}
+            transform={`rotate(-90 ${-m.leftLabel} ${H / 2})`}
           >
             {formatMeters(H)} м
           </text>
@@ -249,60 +313,167 @@ export function PlanSvg({
           {isL && (
             <>
               {/* Верхняя сторона до выреза */}
-              <line x1={0} y1={-0.06 * k} x2={0} y2={-0.42 * k} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W - cutL} y1={-0.06 * k} x2={W - cutL} y2={-0.42 * k} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={0} y1={-0.32 * k} x2={W - cutL} y2={-0.32 * k} stroke={DIM_LINE} strokeWidth={0.02} />
-              <line x1={-0.06 * k} y1={-0.32 * k} x2={0.06 * k} y2={-0.32 * k} stroke={DIM} strokeWidth={0.028} />
-              <line x1={W - cutL - 0.06 * k} y1={-0.32 * k} x2={W - cutL + 0.06 * k} y2={-0.32 * k} stroke={DIM} strokeWidth={0.028} />
-              <text x={(W - cutL) / 2} y={-0.46 * k} textAnchor="middle" fontSize={0.25 * k} fill={INK}>
+              <line x1={0} y1={-gap} x2={0} y2={-m.topLine - 0.1 * m.k} stroke={DIM_LINE} strokeWidth={0.018} />
+              <line x1={W - cutL} y1={-gap} x2={W - cutL} y2={-m.topLine - 0.1 * m.k} stroke={DIM_LINE} strokeWidth={0.018} />
+              <line x1={0} y1={-m.topLine} x2={W - cutL} y2={-m.topLine} stroke={DIM_LINE} strokeWidth={0.02} />
+              <line x1={-gap} y1={-m.topLine} x2={gap} y2={-m.topLine} stroke={DIM} strokeWidth={0.028} />
+              <line x1={W - cutL - gap} y1={-m.topLine} x2={W - cutL + gap} y2={-m.topLine} stroke={DIM} strokeWidth={0.028} />
+              <text x={(W - cutL) / 2} y={-m.topLabel} textAnchor="middle" fontSize={m.fontSmall} fill={INK}>
                 {formatMeters(W - cutL)} м
               </text>
 
-              {/* Внутренняя горизонтальная сторона выреза: длина выреза.
-                  Отдельный, чуть меньший масштаб, чтобы подпись не выходила за вырез. */}
-              <line x1={W - cutL} y1={H - cutW - 0.06 * k2} x2={W - cutL} y2={H - cutW - 0.38 * k2} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W} y1={H - cutW - 0.06 * k2} x2={W} y2={H - cutW - 0.38 * k2} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W - cutL} y1={H - cutW - 0.28 * k2} x2={W} y2={H - cutW - 0.28 * k2} stroke={DIM_LINE} strokeWidth={0.02} />
-              <line x1={W - cutL - 0.06 * k2} y1={H - cutW - 0.28 * k2} x2={W - cutL + 0.06 * k2} y2={H - cutW - 0.28 * k2} stroke={DIM} strokeWidth={0.028} />
-              <line x1={W - 0.06 * k2} y1={H - cutW - 0.28 * k2} x2={W + 0.06 * k2} y2={H - cutW - 0.28 * k2} stroke={DIM} strokeWidth={0.028} />
-              <text
-                x={W - cutL / 2}
-                y={H - cutW - 0.42 * k2}
-                textAnchor="middle"
-                fontSize={Math.min(0.24 * k, cutL / 2.35, (H - cutW - 0.42 * k2 - 0.05) / 0.32)}
-                fill={INK}
-              >
-                {formatMeters(cutL)} м
-              </text>
+              {/* Подписи выреза на самом плане: только если помещаются крупно */}
+              {m.cut.inner && (
+                <>
+                  <line
+                    x1={W - cutL}
+                    y1={H - cutW - gap}
+                    x2={W - cutL}
+                    y2={H - cutW - m.innerLine - 0.1 * m.k}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.018}
+                  />
+                  <line
+                    x1={W}
+                    y1={H - cutW - gap}
+                    x2={W}
+                    y2={H - cutW - m.innerLine - 0.1 * m.k}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.018}
+                  />
+                  <line
+                    x1={W - cutL}
+                    y1={H - cutW - m.innerLine}
+                    x2={W}
+                    y2={H - cutW - m.innerLine}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.02}
+                  />
+                  <line
+                    x1={W - cutL - gap}
+                    y1={H - cutW - m.innerLine}
+                    x2={W - cutL + gap}
+                    y2={H - cutW - m.innerLine}
+                    stroke={DIM}
+                    strokeWidth={0.028}
+                  />
+                  <line
+                    x1={W - gap}
+                    y1={H - cutW - m.innerLine}
+                    x2={W + gap}
+                    y2={H - cutW - m.innerLine}
+                    stroke={DIM}
+                    strokeWidth={0.028}
+                  />
+                  <text
+                    x={W - cutL / 2}
+                    y={H - cutW - m.innerLabel}
+                    textAnchor="middle"
+                    fontSize={m.fontSmall}
+                    fill={INK}
+                  >
+                    {formatMeters(cutL)} м
+                  </text>
+                </>
+              )}
 
-              {/* Правая сторона: сверху внутренняя стена выреза, снизу — его ширина */}
-              <line x1={W - cutL} y1={0} x2={W + 0.44 * k} y2={0} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W + 0.06 * k} y1={H - cutW} x2={W + 0.44 * k} y2={H - cutW} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W + 0.06 * k} y1={H} x2={W + 0.44 * k} y2={H} stroke={DIM_LINE} strokeWidth={0.018} />
-              <line x1={W + 0.34 * k} y1={0} x2={W + 0.34 * k} y2={H} stroke={DIM_LINE} strokeWidth={0.02} />
-              <line x1={W + 0.28 * k} y1={0} x2={W + 0.4 * k} y2={0} stroke={DIM} strokeWidth={0.028} />
-              <line x1={W + 0.28 * k} y1={H - cutW} x2={W + 0.4 * k} y2={H - cutW} stroke={DIM} strokeWidth={0.028} />
-              <line x1={W + 0.28 * k} y1={H} x2={W + 0.4 * k} y2={H} stroke={DIM} strokeWidth={0.028} />
-              <text
-                x={W + 0.56 * k}
-                y={(H - cutW) / 2}
-                textAnchor="middle"
-                fontSize={Math.min(0.24 * k, (H - cutW) / 2.7)}
-                fill={INK}
-                transform={`rotate(90 ${W + 0.56 * k} ${(H - cutW) / 2})`}
-              >
-                {formatMeters(H - cutW)} м
-              </text>
-              <text
-                x={W + 0.56 * k}
-                y={H - cutW / 2}
-                textAnchor="middle"
-                fontSize={Math.min(0.24 * k, cutW / 2.7)}
-                fill={INK}
-                transform={`rotate(90 ${W + 0.56 * k} ${H - cutW / 2})`}
-              >
-                {formatMeters(cutW)} м
-              </text>
+              {(m.cut.rightCut || m.cut.rightRest) && (
+                <>
+                  <line
+                    x1={W + gap}
+                    y1={0}
+                    x2={W + m.rightLine + 0.1 * m.k}
+                    y2={0}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.018}
+                  />
+                  <line
+                    x1={W + gap}
+                    y1={H - cutW}
+                    x2={W + m.rightLine + 0.1 * m.k}
+                    y2={H - cutW}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.018}
+                  />
+                  <line
+                    x1={W + gap}
+                    y1={H}
+                    x2={W + m.rightLine + 0.1 * m.k}
+                    y2={H}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.018}
+                  />
+                  <line
+                    x1={W + m.rightLine}
+                    y1={0}
+                    x2={W + m.rightLine}
+                    y2={H}
+                    stroke={DIM_LINE}
+                    strokeWidth={0.02}
+                  />
+                  <line
+                    x1={W + m.rightLine - gap}
+                    y1={0}
+                    x2={W + m.rightLine + gap}
+                    y2={0}
+                    stroke={DIM}
+                    strokeWidth={0.028}
+                  />
+                  <line
+                    x1={W + m.rightLine - gap}
+                    y1={H - cutW}
+                    x2={W + m.rightLine + gap}
+                    y2={H - cutW}
+                    stroke={DIM}
+                    strokeWidth={0.028}
+                  />
+                  <line
+                    x1={W + m.rightLine - gap}
+                    y1={H}
+                    x2={W + m.rightLine + gap}
+                    y2={H}
+                    stroke={DIM}
+                    strokeWidth={0.028}
+                  />
+                  {m.cut.rightRest && (
+                    <text
+                      x={W + m.rightLabel}
+                      y={(H - cutW) / 2}
+                      textAnchor="middle"
+                      fontSize={m.fontSmall}
+                      fill={INK}
+                      transform={`rotate(90 ${W + m.rightLabel} ${(H - cutW) / 2})`}
+                    >
+                      {formatMeters(H - cutW)} м
+                    </text>
+                  )}
+                  {m.cut.rightCut && (
+                    <text
+                      x={W + m.rightLabel}
+                      y={H - cutW / 2}
+                      textAnchor="middle"
+                      fontSize={m.fontSmall}
+                      fill={INK}
+                      transform={`rotate(90 ${W + m.rightLabel} ${H - cutW / 2})`}
+                    >
+                      {formatMeters(cutW)} м
+                    </text>
+                  )}
+                </>
+              )}
+
+              {/* Второстепенные подписи выреза не помещаются — пишем их строкой под планом */}
+              {m.cut.caption && (
+                <text
+                  x={W / 2}
+                  y={H + m.captionBaseline}
+                  textAnchor="middle"
+                  fontSize={m.fontCaption}
+                  fill={INK}
+                >
+                  {m.cut.caption}
+                </text>
+              )}
             </>
           )}
         </g>
