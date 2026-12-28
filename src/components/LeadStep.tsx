@@ -21,6 +21,8 @@ import {
 interface LeadStepProps {
   draft: Draft;
   lead: Lead | null;
+  /** Сохранённая заявка устарела: параметры потолка изменились после отправки. */
+  stale?: boolean;
   submitting: boolean;
   onSubmit: (contact: Contact) => void;
   onContactChange: (contact: Contact) => void;
@@ -63,7 +65,7 @@ function Summary({ draft }: { draft: Draft }) {
   );
 }
 
-function LeadForm({ draft, submitting, onSubmit, onContactChange, onBack }: Omit<LeadStepProps, 'lead' | 'onNew'>) {
+function LeadForm({ draft, stale, submitting, onSubmit, onContactChange, onBack }: Omit<LeadStepProps, 'lead' | 'onNew'>) {
   const [name, setName] = useState(draft.contact.name);
   const [phone, setPhone] = useState(draft.contact.phone);
   const [method, setMethod] = useState<ContactMethod>(draft.contact.method);
@@ -80,7 +82,7 @@ function LeadForm({ draft, submitting, onSubmit, onContactChange, onBack }: Omit
     setTouched(true);
     const next: { name?: string; phone?: string; consent?: string } = {};
     if (name.trim().length < 2) next.name = 'Напишите, как к вам обращаться';
-    if (!isValidPhone(phone)) next.phone = 'Нужен номер из 11 цифр, например +7 (900) 123-45-67';
+    if (!isValidPhone(phone)) next.phone = 'Нужен номер из 11 цифр, например +7 (701) 123-45-67';
     if (!consent) next.consent = 'Нужно согласие на обработку данных';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -102,6 +104,13 @@ function LeadForm({ draft, submitting, onSubmit, onContactChange, onBack }: Omit
       </div>
 
       <Summary draft={draft} />
+
+      {stale && (
+        <p className="lead-stale-note" role="status">
+          Параметры потолка изменились после прошлой заявки. Проверьте контакты и нажмите «Обновить заявку» — она
+          соберётся заново с новыми размерами и светом.
+        </p>
+      )}
 
       <form className="card lead-form" onSubmit={handleSubmit} noValidate>
         <div className="field">
@@ -136,7 +145,7 @@ function LeadForm({ draft, submitting, onSubmit, onContactChange, onBack }: Omit
             type="tel"
             inputMode="tel"
             autoComplete="tel"
-            placeholder="+7 (___) ___-__-__"
+            placeholder="+7 (701) 123-45-67"
             value={phone}
             onChange={(e) => {
               const next = formatPhone(e.target.value);
@@ -206,7 +215,7 @@ function LeadForm({ draft, submitting, onSubmit, onContactChange, onBack }: Omit
         )}
 
         <button type="submit" className="btn btn--primary btn--block btn--lg" disabled={submitting}>
-          {submitting ? 'Готовим заявку…' : 'Отправить заявку'}
+          {submitting ? 'Готовим заявку…' : stale ? 'Обновить заявку' : 'Отправить заявку'}
         </button>
         <p className="fine-print fine-print--center">
           Цены на сайте нет: стоимость зависит от материалов и монтажа. Её назовёт консультант.
@@ -325,6 +334,8 @@ function LeadSuccess({ lead, onNew }: { lead: Lead; onNew: () => void }) {
       ? 'Нажмите кнопку — откроется чат WhatsApp с номером компании, текст уже в поле ввода. Картинку прикрепите из файла: скачайте её кнопкой ниже.'
       : 'Нажмите кнопку — откроется WhatsApp с готовым текстом. Выберите чат компании, а картинку прикрепите из файла: скачайте её кнопкой ниже.';
 
+  const saveState = lead.saved ?? 'ok';
+
   return (
     <div className="single-col">
       <div className="result-head">
@@ -377,14 +388,37 @@ function LeadSuccess({ lead, onNew }: { lead: Lead; onNew: () => void }) {
 
         {!hasCompanyNumber && !hasTelegram && !canShareFiles && (
           <p className="result-note">
-            Тестовый режим: номер компании ещё не указан. Заявка сохранена в этом браузере — её можно открыть снова.
+            Тестовый режим: номер компании ещё не указан.{' '}
+            {saveState === 'ok'
+              ? 'Заявка сохранена в этом браузере — её можно открыть снова.'
+              : 'Отправьте или скачайте заявку сейчас.'}
           </p>
         )}
 
-        <p className="result-saved">
-          <IconCheck size={16} />
-          <span>Заявка сохранена в этом браузере. Если страница перезагрузится, она не пропадёт.</span>
-        </p>
+        {saveState === 'ok' && (
+          <p className="result-saved">
+            <IconCheck size={16} />
+            <span>Заявка сохранена в этом браузере. Если страница перезагрузится, она не пропадёт.</span>
+          </p>
+        )}
+        {saveState === 'no-image' && (
+          <p className="result-saved is-warn" role="status">
+            <IconCheck size={16} />
+            <span>
+              Текст заявки сохранён в этом браузере, но картинка не поместилась в память. Скачайте картинку сейчас —
+              после перезагрузки её не будет.
+            </span>
+          </p>
+        )}
+        {saveState === 'failed' && (
+          <p className="result-saved is-warn" role="status">
+            <IconCheck size={16} />
+            <span>
+              Заявка не сохранилась в браузере: памяти не хватило. Скачайте картинку и отправьте заявку сейчас — после
+              перезагрузки страницы она пропадёт.
+            </span>
+          </p>
+        )}
       </div>
 
       <details className="card lead-text">
@@ -412,6 +446,7 @@ export function LeadStep(props: LeadStepProps) {
   return (
     <LeadForm
       draft={props.draft}
+      stale={props.stale}
       submitting={props.submitting}
       onSubmit={props.onSubmit}
       onContactChange={props.onContactChange}

@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { Draft, LightTool } from '../types';
-import type { Pt } from '../geometry';
+import { formatMeters, type Pt } from '../geometry';
 import { PlanSvg } from './PlanSvg';
 import { IconArrowLeft, IconArrowRight, IconCornice, IconLamp, IconSpot, IconTrash, IconUndo } from './Icons';
 import { lightsSummary } from '../summary';
@@ -40,6 +41,7 @@ export function LightStep({ draft, tool, canUndo, onTool, onPoint, onUndo, onCle
   const cornices = draft.cornices.length;
   const total = spots + chandeliers + cornices;
   const activeTool = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
+  const [cursor, setCursor] = useState<Pt | null>(null);
 
   return (
     <div className="single-col">
@@ -80,10 +82,19 @@ export function LightStep({ draft, tool, canUndo, onTool, onPoint, onUndo, onCle
           cornices={draft.cornices}
           interactive
           onPoint={onPoint}
-          ariaLabel="План потолка. Нажмите, чтобы добавить выбранный элемент."
+          onCursorChange={setCursor}
+          ariaLabel="План потолка. Нажмите, чтобы добавить выбранный элемент, или поставьте его с клавиатуры: стрелки двигают курсор, Enter ставит."
         />
         {total === 0 && <div className="plan-empty">Пока пусто. Нажмите на план — здесь появится свет.</div>}
       </div>
+      <p className="plan-kb-hint">
+        С клавиатуры: Tab — перейти на план, стрелки — двигать курсор, Enter — поставить.
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {cursor
+          ? `Курсор на плане: ${formatMeters(cursor.x)} м от левого края, ${formatMeters(cursor.y)} м от верхнего края.`
+          : ''}
+      </p>
 
       <div className="light-hint">
         <span className="light-hint__dot" aria-hidden="true" />
