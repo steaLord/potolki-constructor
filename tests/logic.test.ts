@@ -8,7 +8,7 @@ import {
   pointInPolygon,
   type Pt,
 } from '../src/geometry.ts';
-import { interiorCamera } from '../src/camera.ts';
+import { ceilingCoverage, ceilingVisibleShare, interiorCamera, isCrampedL, roomCamera } from '../src/camera.ts';
 import { PLAN_MIN_FONT_PX, estimateTextWidth, minVisibleFontPx, planMetrics } from '../src/planLayout.ts';
 import { leadMatchesDraft } from '../src/lead.ts';
 import { defaultDraft, parseDraft, saveLead } from '../src/storage.ts';
@@ -85,6 +85,52 @@ for (const { name, room } of L_ROOMS) {
     }
   });
 }
+
+/* ===== Пункт 3 (повтор): замер потолка в кадре по пикселям ===== */
+
+const CARD_ASPECT = 984 / 580;
+const PHONE_ASPECT = 1;
+
+function camCoverage(room: Room, ceiling: CeilingType, aspect: number) {
+  const cam = roomCamera(room, ceiling, aspect);
+  return {
+    mode: cam.mode,
+    coverage: ceilingCoverage(room, ceiling, cam, aspect, 160),
+    visible: ceilingVisibleShare(room, ceiling, cam, aspect, 40),
+  };
+}
+
+test('Тесная Г-комната: кадр сверху под углом, в кадре видна вся форма потолка', () => {
+  const cramped = L_ROOMS.filter(({ room }) => isCrampedL(room));
+  assert.ok(cramped.length >= 5, 'тесные Г-комнаты должны определяться');
+  for (const { name, room } of cramped) {
+    for (const ceiling of ['single', 'two-level', 'niche', 'light-line'] as CeilingType[]) {
+      const phone = camCoverage(room, ceiling, PHONE_ASPECT);
+      const card = camCoverage(room, ceiling, CARD_ASPECT);
+      assert.equal(phone.mode, 'dollhouse', `${name} / ${ceiling}: телефон должен снимать сверху под углом`);
+      assert.equal(card.mode, 'dollhouse', `${name} / ${ceiling}: картинка заявки должна сниматься сверху под углом`);
+      // По пикселям: потолок реально занимает место в кадре (не только камера стоит где надо).
+      assert.ok(phone.coverage >= 0.08, `${name} / ${ceiling}: на телефоне потолок только ${(phone.coverage * 100).toFixed(1)}% кадра`);
+      assert.ok(card.coverage >= 0.06, `${name} / ${ceiling}: в заявке потолок только ${(card.coverage * 100).toFixed(1)}% кадра`);
+      // Вся форма потолка и границы выреза в кадре, ни один угол не обрезан.
+      assert.ok(phone.visible >= 0.98, `${name} / ${ceiling}: на телефоне видно только ${(phone.visible * 100).toFixed(0)}% потолка`);
+      assert.ok(card.visible >= 0.98, `${name} / ${ceiling}: в заявке видно только ${(card.visible * 100).toFixed(0)}% потолка`);
+    }
+  }
+});
+
+test('Просторная Г-комната 6×5 (вырез 2,5×2,2): остаётся ракурс из комнаты, потолок — большая часть кадра', () => {
+  const room: Room = { shape: 'l', length: 6, width: 5, cutLength: 2.5, cutWidth: 2.2 };
+  assert.equal(isCrampedL(room), false);
+  for (const ceiling of ['single', 'two-level', 'niche', 'light-line'] as CeilingType[]) {
+    const phone = camCoverage(room, ceiling, PHONE_ASPECT);
+    const card = camCoverage(room, ceiling, CARD_ASPECT);
+    assert.equal(phone.mode, 'interior', `${ceiling}: на телефоне должен остаться вид из комнаты`);
+    assert.equal(card.mode, 'interior', `${ceiling}: в заявке должен остаться вид из комнаты`);
+    assert.ok(phone.coverage >= 0.5, `${ceiling}: на телефоне потолок занимает только ${(phone.coverage * 100).toFixed(1)}% кадра`);
+    assert.ok(card.coverage >= 0.5, `${ceiling}: в заявке потолок занимает только ${(card.coverage * 100).toFixed(1)}% кадра`);
+  }
+});
 
 test('Камера 3D для прямоугольной комнаты не изменилась', () => {
   const room: Room = { shape: 'rect', length: 4, width: 3, cutLength: 2, cutWidth: 1.6 };
