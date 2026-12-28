@@ -1,9 +1,10 @@
-/** Форматирует российский номер: +7 (999) 123-45-67 */
+/** Форматирует казахстанский номер: +7 (701) 123-45-67 */
 export function formatPhone(raw: string) {
   let digits = raw.replace(/\D/g, '');
   if (!digits) return '';
   if (digits[0] === '8') digits = '7' + digits.slice(1);
-  if (digits[0] !== '7') digits = '7' + digits;
+  // 10 цифр с семёркой — это местный казахстанский номер (701 123 45 67): добавляем код страны.
+  if (digits[0] !== '7' || (digits.length === 10 && digits[0] === '7')) digits = '7' + digits;
   digits = digits.slice(0, 11);
   const p = digits.slice(1);
   let out = '+7';
