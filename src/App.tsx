@@ -5,6 +5,7 @@ import { CONFIG } from './config';
 import {
   checkFixturePlacement,
   getPolygon,
+  isInCut,
   makeCornice,
   nearestWall,
   normalizeRoom,
@@ -15,6 +16,7 @@ import {
   uid,
   type Pt,
 } from './geometry';
+import { leadMatchesDraft } from './lead';
 import type { Room } from './types';
 import {
   clearLead,
@@ -54,6 +56,34 @@ export default function App() {
     saveDraft(draft);
   }, [draft]);
 
+  // Кнопка «Назад» браузера возвращает на предыдущий шаг конструктора, а не закрывает сайт.
+  useEffect(() => {
+    const initialStep = draft.step;
+    try {
+      window.history.replaceState({ ...(window.history.state ?? {}), potolkiStep: initialStep }, '');
+    } catch {
+      // history недоступна — шаги работают как раньше
+    }
+    const onPop = (e: PopStateEvent) => {
+      const state = e.state as { potolkiStep?: unknown } | null;
+      const raw = state && typeof state.potolkiStep === 'number' ? state.potolkiStep : 0;
+      const next = Math.min(4, Math.max(0, Math.floor(raw)));
+      setDraft((d) => (d.step === next ? d : { ...d, step: next }));
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pushStep = (step: number) => {
+    try {
+      window.history.pushState({ ...(window.history.state ?? {}), potolkiStep: step }, '');
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(
     () => () => {
       window.clearTimeout(toastTimer.current);
@@ -72,6 +102,7 @@ export default function App() {
   };
 
   const goTo = (step: number) => {
+    if (step !== draft.step) pushStep(step);
     setDraft((d) => ({ ...d, step }));
     scrollTop();
   };
@@ -115,6 +146,11 @@ export default function App() {
   const addAt = (raw: Pt) => {
     const room = draft.room;
     const poly = getPolygon(room);
+
+    if (isInCut(room, raw)) {
+      showToast('Это вырез, здесь потолка нет. Нажмите внутри комнаты.');
+      return;
+    }
 
     if (lightTool === 'cornice') {
       const wall = nearestWall(room, raw);
@@ -175,6 +211,7 @@ export default function App() {
     } catch {
       snapshot = null;
     }
+    if (draft.step !== 4) pushStep(4);
     setDraft((d) => ({ ...d, step: 4, snapshot: snapshot ?? d.snapshot }));
     scrollTop();
   };
@@ -215,10 +252,12 @@ export default function App() {
         image,
       };
       const stored = saveLead(newLead);
-      setLead(newLead);
+      setLead({ ...newLead, saved: stored });
       setDraft((d) => ({ ...d, contact }));
-      if (!stored) {
-        showToast('Заявка готова, но в браузере мало места для картинки. Скачайте её сразу.');
+      if (stored === 'no-image') {
+        showToast('Заявка готова, но картинка не поместилась в память браузера. Скачайте её сейчас.');
+      } else if (stored === 'failed') {
+        showToast('Заявка готова, но сохранить её в браузере не удалось. Отправьте или скачайте её сейчас.');
       }
       scrollTop();
     } catch {
@@ -233,6 +272,7 @@ export default function App() {
     setLead(null);
     historyRef.current = [];
     setHistoryLen(0);
+    if (draft.step !== 0) pushStep(0);
     setDraft((d) => ({
       ...defaultDraft(),
       contact: { name: d.contact.name, phone: d.contact.phone, method: d.contact.method, consent: false },
@@ -245,6 +285,7 @@ export default function App() {
   };
 
   const step = draft.step;
+  const leadCurrent = lead ? leadMatchesDraft(lead, draft) : false;
 
   return (
     <div className="app">
@@ -270,9 +311,13 @@ export default function App() {
       {lead && step !== 4 && (
         <div className="container">
           <div className="saved-banner">
-            <span>Заявка № {lead.id} сохранена в этом браузере.</span>
+            <span>
+              {leadCurrent
+                ? `Заявка № ${lead.id} сохранена в этом браузере.`
+                : `Вы изменили потолок. Заявка № ${lead.id} устарела — её нужно собрать заново.`}
+            </span>
             <button type="button" className="btn btn--soft btn--sm" onClick={() => goTo(4)}>
-              Открыть заявку
+              {leadCurrent ? 'Открыть заявку' : 'Обновить заявку'}
             </button>
           </div>
         </div>
@@ -338,7 +383,8 @@ export default function App() {
           {step === 4 && (
             <LeadStep
               draft={draft}
-              lead={lead}
+              lead={leadCurrent ? lead : null}
+              stale={Boolean(lead && !leadCurrent)}
               submitting={submitting}
               onSubmit={submitLead}
               onContactChange={updateContact}

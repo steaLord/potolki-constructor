@@ -106,3 +106,52 @@
   font-weight: 500;
   color: var(--muted);
 }
+
+/* Подсказка про клавиатуру под планом и фокус на плане. */
+.plan-kb-hint {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.plan-svg--interactive:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 14px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Плашка «заявка устарела» и честный статус сохранения. */
+.lead-stale-note {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid #f0e2c6;
+  background: var(--amber-soft);
+  color: #7a5a1e;
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.result-saved.is-warn {
+  color: #7a5a1e;
+}
+
+.result-saved.is-warn svg {
+  color: #b45309;
+}
