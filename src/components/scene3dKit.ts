@@ -20,11 +20,17 @@ export interface Scene3DProps {
   onSlow?: () => void;
 }
 
-export const BASE_Y = 2.68;
-export const LOWER_Y = 2.6;
-export const UPPER_Y = 2.84;
-export const NICHE_Y = 2.86;
-export const TARGET_Y = 2.05;
+export {
+  BASE_Y,
+  LOWER_Y,
+  UPPER_Y,
+  NICHE_Y,
+  TARGET_Y,
+  roomFov,
+  topDistance,
+  interiorCamera,
+} from '../camera';
+
 export const WALL_T = 0.12;
 
 /** Направление камеры обзорного вида: сверху под углом. */
@@ -131,45 +137,6 @@ export function getGlowTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   glowTextureCache = tex;
   return tex;
-}
-
-/* ===== Камеры ===== */
-
-/** Угол обзора для вида из комнаты: на узком экране шире, чтобы комната помещалась. */
-export function roomFov(aspect: number) {
-  return aspect < 0.75 ? 70 : aspect < 1.2 ? 64 : 66;
-}
-
-export function topDistance(span: number, aspect: number) {
-  return span * Math.min(3.1, Math.max(1.75, 1.95 / Math.max(0.45, aspect)));
-}
-
-/** Основной «человеческий» ракурс: из угла комнаты на уровне глаз, взгляд чуть вверх. */
-export function interiorCamera(room: Room, ceiling: CeilingType) {
-  const W = room.length;
-  const H = room.width;
-  const cx = Math.min(room.cutLength, W - 1);
-  const cy = Math.min(room.cutWidth, H - 1);
-  let C: Pt;
-  let T: Pt;
-  if (room.shape === 'rect') {
-    const m = Math.min(0.55, Math.min(W, H) * 0.18);
-    C = { x: W - m, y: H - m };
-    T = { x: Math.min(0.4, W * 0.14), y: Math.min(0.4, H * 0.14) };
-  } else {
-    // Встаём в левый нижний угол: видны обе внутренние стены выреза и весь Г-образный потолок.
-    C = { x: Math.min(0.7, W * 0.13), y: H - Math.min(0.7, H * 0.14) };
-    const tx = W - cx - 0.8;
-    const ty = H - cy - 0.8;
-    T = { x: tx < 0.5 ? (W - cx) / 2 : tx, y: ty < 0.5 ? (H - cy) / 2 : ty };
-  }
-  const topY = ceiling === 'two-level' ? UPPER_Y : BASE_Y;
-  const eyeY = Math.min(1.2, Math.max(0.95, topY * 0.4));
-  const targetY = topY - 0.95;
-  return {
-    pos: [C.x - W / 2, eyeY, C.y - H / 2] as [number, number, number],
-    target: [T.x - W / 2, targetY, T.y - H / 2] as [number, number, number],
-  };
 }
 
 /* ===== Геометрия стен и подсветки ===== */
